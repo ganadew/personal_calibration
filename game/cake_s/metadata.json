@@ -1,0 +1,5 @@
+{
+  "name": "Eye-Tracking Tart Decorator",
+  "description": "A 3D interactive tart decoration game designed for eye-tracking calibration, featuring dwell-based interactions.",
+  "requestFramePermissions": []
+}
