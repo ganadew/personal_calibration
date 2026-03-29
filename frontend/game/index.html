@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Game Flow Runner</title>
+    <style>
+      * { box-sizing: border-box; }
+      html, body { margin: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+      #viewer {
+        position: relative;
+        width: 100vw;
+        height: 100vh;
+        background: #000;
+      }
+      video, iframe {
+        width: 100%;
+        height: 100%;
+        border: 0;
+        display: block;
+        background: #000;
+      }
+      .loading {
+        width: 100%;
+        height: 100%;
+        display: grid;
+        place-items: center;
+        color: #fff;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      .start-overlay {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        background: rgba(0, 0, 0, 0.55);
+        z-index: 10;
+      }
+      .start-btn {
+        border: 1px solid rgba(255, 255, 255, 0.35);
+        background: rgba(255, 255, 255, 0.12);
+        color: #fff;
+        border-radius: 999px;
+        padding: 12px 20px;
+        font-size: 16px;
+        cursor: pointer;
+      }
+      .transition-screen {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+      }
+      .transition-bg {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+        user-select: none;
+        pointer-events: none;
+      }
+      .transition-next {
+        position: absolute;
+        right: clamp(12px, 3vw, 28px);
+        bottom: clamp(12px, 3vh, 28px);
+        z-index: 5;
+        padding: 0;
+        margin: 0;
+        border: 0;
+        background: transparent;
+        cursor: pointer;
+        line-height: 0;
+      }
+      .transition-next img {
+        display: block;
+        width: min(200px, 42vw);
+        height: auto;
+        pointer-events: none;
+      }
+      .transition-next:focus-visible {
+        outline: 2px solid rgba(255, 255, 255, 0.85);
+        outline-offset: 4px;
+        border-radius: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="viewer"></div>
+    <script>
+      const sequence = [
+        { type: "video", name: "wake_up.mov", src: "./wake_up.mp4" },
+        { type: "game", name: "tennis_h", src: "http://localhost:3001" },
+        { type: "video", name: "after_tennis.mp4", src: "./after_tennis.mp4" },
+        {
+          type: "transition",
+          name: "tennis_to_cake",
+          bg: "./assets/tennis_to_cake.png",
+          button: "./assets/t_to_cake.png"
+        },
+        { type: "video", name: "lets_baking.mp4", src: "./lets_baking.mp4" },
+        { type: "game", name: "cake_s", src: "http://localhost:3002" },
+        { type: "video", name: "lets_diary.mp4", src: "./lets_diary.mp4" },
+        { type: "game", name: "diary_y", src: "http://localhost:3003" }
+      ];
+
+      let index = 0;
+      let userActivated = false;
+      const viewer = document.getElementById("viewer");
+
+      function goNext() {
+        if (index < sequence.length - 1) {
+          index += 1;
+          renderCurrent();
+        }
+      }
+
+      function makeUnskippableVideo(item) {
+        const video = document.createElement("video");
+        video.src = item.src;
+        video.autoplay = true;
+        video.muted = false;
+        video.playsInline = true;
+        video.controls = false;
+        video.preload = "auto";
+        video.disablePictureInPicture = true;
+        video.controlsList = "nodownload noplaybackrate noremoteplayback";
+
+        let maxPlayed = 0;
+        video.addEventListener("timeupdate", () => {
+          if (video.currentTime > maxPlayed) maxPlayed = video.currentTime;
+        });
+        video.addEventListener("seeking", () => {
+          if (video.currentTime > maxPlayed + 0.05) {
+            video.currentTime = maxPlayed;
+          }
+        });
+        video.addEventListener("contextmenu", (e) => e.preventDefault());
+        video.addEventListener("ended", goNext);
+        video.addEventListener("error", () => {
+          const fallback = document.createElement("div");
+          fallback.className = "loading";
+          fallback.textContent = `${item.name} 영상을 재생할 수 없습니다.`;
+          viewer.replaceChildren(fallback);
+        });
+
+        const showStartOverlay = () => {
+          const overlay = document.createElement("div");
+          overlay.className = "start-overlay";
+          const btn = document.createElement("button");
+          btn.className = "start-btn";
+          btn.textContent = "영상 시작";
+          btn.addEventListener("click", () => {
+            userActivated = true;
+            video.muted = false;
+            video.play().then(() => overlay.remove()).catch(() => {});
+          });
+          overlay.appendChild(btn);
+          viewer.appendChild(overlay);
+        };
+
+        const ensurePlay = () => {
+          if (!userActivated) {
+            showStartOverlay();
+            return;
+          }
+          const playPromise = video.play();
+          if (playPromise && typeof playPromise.then === "function") {
+            playPromise.catch(() => {
+              showStartOverlay();
+            });
+          }
+        };
+        video.addEventListener("loadeddata", ensurePlay, { once: true });
+
+        return video;
+      }
+
+      function makeGameFrame(item) {
+        const iframe = document.createElement("iframe");
+        iframe.src = item.src;
+        iframe.allow = "autoplay; fullscreen";
+        return iframe;
+      }
+
+      function makeTransitionScreen(item) {
+        const root = document.createElement("div");
+        root.className = "transition-screen";
+
+        const bg = document.createElement("img");
+        bg.className = "transition-bg";
+        bg.src = item.bg;
+        bg.alt = "";
+        bg.draggable = false;
+        bg.addEventListener("error", () => {
+          viewer.replaceChildren();
+          const fallback = document.createElement("div");
+          fallback.className = "loading";
+          fallback.textContent = "전환 화면 이미지를 불러올 수 없습니다.";
+          viewer.appendChild(fallback);
+        });
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "transition-next";
+        btn.setAttribute("aria-label", "다음 영상 재생");
+        const btnImg = document.createElement("img");
+        btnImg.src = item.button;
+        btnImg.alt = "";
+        btnImg.draggable = false;
+        btn.appendChild(btnImg);
+        btn.addEventListener("click", goNext);
+
+        root.appendChild(bg);
+        root.appendChild(btn);
+        return root;
+      }
+
+      function renderCurrent() {
+        const item = sequence[index];
+        viewer.replaceChildren();
+
+        if (item.type === "video") {
+          viewer.appendChild(makeUnskippableVideo(item));
+          return;
+        }
+
+        if (item.type === "transition") {
+          viewer.appendChild(makeTransitionScreen(item));
+          return;
+        }
+
+        const iframe = makeGameFrame(item);
+        iframe.onerror = () => {
+          const fallback = document.createElement("div");
+          fallback.className = "loading";
+          fallback.textContent = `${item.name} 서버가 아직 실행되지 않았습니다.`;
+          viewer.replaceChildren(fallback);
+        };
+        viewer.appendChild(iframe);
+      }
+
+      window.addEventListener("message", (event) => {
+        if (event?.data?.type === "GAME_NEXT") {
+          const current = sequence[index];
+          if (current && current.type === "game") {
+            goNext();
+          }
+        }
+      });
+
+      renderCurrent();
+    </script>
+  </body>
+</html>
