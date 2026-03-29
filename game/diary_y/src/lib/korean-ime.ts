@@ -1,115 +1,362 @@
-export type VowelStroke = 'h' | 'v' | 'dot' | 'ddot';
+/**
+ * Korean IME composition engine using Unicode Hangul syllable formula.
+ *
+ * Hangul syllable = 0xAC00 + (cho * 21 + jung) * 28 + jong
+ */
 
-export interface IMEState {
-  choseong: string | null;
-  jungseong: string | null;
-  jongseong: string | null;
+// Choseong (초성) – 19
+export const CHOSEONG = [
+  "ㄱ", "ㄲ", "ㄴ", "ㄷ", "ㄸ", "ㄹ", "ㅁ", "ㅂ", "ㅃ", "ㅅ",
+  "ㅆ", "ㅇ", "ㅈ", "ㅉ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ",
+]
+
+// Jungseong (중성) – 21
+export const JUNGSEONG = [
+  "ㅏ", "ㅐ", "ㅑ", "ㅒ", "ㅓ", "ㅔ", "ㅕ", "ㅖ", "ㅗ", "ㅘ",
+  "ㅙ", "ㅚ", "ㅛ", "ㅜ", "ㅝ", "ㅞ", "ㅟ", "ㅠ", "ㅡ", "ㅢ", "ㅣ",
+]
+
+// Jongseong (종성) – 28 (index 0 = no jongseong)
+export const JONGSEONG = [
+  "", "ㄱ", "ㄲ", "ㄳ", "ㄴ", "ㄵ", "ㄶ", "ㄷ", "ㄹ", "ㄺ",
+  "ㄻ", "ㄼ", "ㄽ", "ㄾ", "ㄿ", "ㅀ", "ㅁ", "ㅂ", "ㅄ", "ㅅ",
+  "ㅆ", "ㅇ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ",
+]
+
+// Maps a standalone jamo to choseong index (-1 if not choseong)
+export function choIndex(c: string): number {
+  return CHOSEONG.indexOf(c)
 }
 
-export const CHOSEONG = ["ㄱ", "ㄲ", "ㄴ", "ㄷ", "ㄸ", "ㄹ", "ㅁ", "ㅂ", "ㅃ", "ㅅ", "ㅆ", "ㅇ", "ㅈ", "ㅉ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ"];
-export const JUNGSEONG = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ".split("");
-export const JONGSEONG = ["", "ㄱ", "ㄲ", "ㄳ", "ㄴ", "ㄵ", "ㄶ", "ㄷ", "ㄹ", "ㄺ", "ㄻ", "ㄼ", "ㄽ", "ㄾ", "ㄿ", "ㅀ", "ㅁ", "ㅂ", "ㅄ", "ㅅ", "ㅆ", "ㅇ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ"];
-
-export const initialIMEState = (): IMEState => ({
-  choseong: null,
-  jungseong: null,
-  jongseong: null,
-});
-
-// Basic Hangul composition logic with batchim support
-export function processConsonant(state: IMEState, c: string) {
-  // 1. If we have choseong and jungseong
-  if (state.choseong && state.jungseong) {
-    // 1a. If we don't have jongseong, try to set it
-    if (!state.jongseong && JONGSEONG.includes(c)) {
-      const newState = { ...state, jongseong: c };
-      return { committed: "", composing: compose(newState), state: newState };
-    }
-    // 1b. If we already have jongseong OR the consonant is not a valid jongseong, commit and start new
-    return { committed: compose(state), composing: c, state: { ...initialIMEState(), choseong: c } };
-  }
-
-  // 2. If we have choseong but no jungseong, commit it and start new
-  if (state.choseong && !state.jungseong) {
-    return { committed: state.choseong, composing: c, state: { ...initialIMEState(), choseong: c } };
-  }
-
-  // 3. Default: start new choseong
-  return { committed: "", composing: c, state: { ...initialIMEState(), choseong: c } };
+// Maps a vowel string to jungseong index (-1 if not jungseong)
+export function jungIndex(v: string): number {
+  return JUNGSEONG.indexOf(v)
 }
 
-export function processVowel(state: IMEState, v: string) {
-  // 1. If we have a jongseong, it might move to the next character's choseong
-  if (state.jongseong) {
-    const prevChar = compose({ ...state, jongseong: null });
-    const nextState = { choseong: state.jongseong, jungseong: v, jongseong: null };
-    return { committed: prevChar, composing: compose(nextState), state: nextState };
-  }
-
-  // 2. If we have choseong but no jungseong, set jungseong
-  if (state.choseong && !state.jungseong) {
-    const newState = { ...state, jungseong: v };
-    return { committed: "", composing: compose(newState), state: newState };
-  }
-
-  // 3. If we have nothing or just jungseong, commit and start new (vowel only)
-  const committed = state.choseong || state.jungseong ? compose(state) : "";
-  return { committed, composing: v, state: { ...initialIMEState(), jungseong: v } };
+// Maps a consonant to jongseong index (0 = none, -1 if not jongseong)
+export function jongIndex(c: string): number {
+  if (c === "") return 0
+  return JONGSEONG.indexOf(c)
 }
 
-export function commitState(state: IMEState): string {
-  if (!state.choseong && !state.jungseong) return "";
-  return compose(state);
+// Compose a hangul syllable character from indices
+export function composeSyllable(cho: number, jung: number, jong: number = 0): string {
+  if (cho < 0 || jung < 0) return ""
+  const code = 0xac00 + (cho * 21 + jung) * 28 + jong
+  return String.fromCharCode(code)
 }
 
-export function processDelete(state: IMEState): IMEState {
-  if (state.jongseong) return { ...state, jongseong: null };
-  if (state.jungseong) return { ...state, jungseong: null };
-  if (state.choseong) return { ...state, choseong: null };
-  return state;
+// Check if a consonant can be a jongseong
+export function canBeJongseong(c: string): boolean {
+  return JONGSEONG.indexOf(c) > 0
 }
 
-function compose(state: IMEState): string {
-  if (!state.choseong) return state.jungseong || "";
-  if (!state.jungseong) return state.choseong;
-  
-  const choIdx = CHOSEONG.indexOf(state.choseong);
-  const jungIdx = JUNGSEONG.indexOf(state.jungseong);
-  const jongIdx = state.jongseong ? JONGSEONG.indexOf(state.jongseong) : 0;
-  
-  // If we can't find the indices, just return the jamos
-  if (choIdx === -1 || jungIdx === -1 || jongIdx === -1) {
-    return state.choseong + (state.jungseong || "") + (state.jongseong || "");
-  }
-  
-  const code = 0xAC00 + (choIdx * 21 * 28) + (jungIdx * 28) + jongIdx;
-  return String.fromCharCode(code);
+// Check if two jongseong consonants can combine (e.g., ㄱ+ㅅ=ㄳ)
+const DOUBLE_JONG: Record<string, string> = {
+  "ㄱㅅ": "ㄳ",
+  "ㄴㅈ": "ㄵ",
+  "ㄴㅎ": "ㄶ",
+  "ㄹㄱ": "ㄺ",
+  "ㄹㅁ": "ㄻ",
+  "ㄹㅂ": "ㄼ",
+  "ㄹㅅ": "ㄽ",
+  "ㄹㅌ": "ㄾ",
+  "ㄹㅍ": "ㄿ",
+  "ㄹㅎ": "ㅀ",
+  "ㅂㅅ": "ㅄ",
+}
+
+export function combineJongseong(a: string, b: string): string | null {
+  return DOUBLE_JONG[a + b] || null
+}
+
+// Split a combined jongseong back into two consonants
+const SPLIT_JONG: Record<string, [string, string]> = {
+  ㄳ: ["ㄱ", "ㅅ"],
+  ㄵ: ["ㄴ", "ㅈ"],
+  ㄶ: ["ㄴ", "ㅎ"],
+  ㄺ: ["ㄹ", "ㄱ"],
+  ㄻ: ["ㄹ", "ㅁ"],
+  ㄼ: ["ㄹ", "ㅂ"],
+  ㄽ: ["ㄹ", "ㅅ"],
+  ㄾ: ["ㄹ", "ㅌ"],
+  ㄿ: ["ㄹ", "ㅍ"],
+  ㅀ: ["ㄹ", "ㅎ"],
+  ㅄ: ["ㅂ", "ㅅ"],
+}
+
+export function splitJongseong(j: string): [string, string] | null {
+  return SPLIT_JONG[j] || null
+}
+
+/**
+ * Vowel stroke resolver – 천지인 (Cheonjiin) style
+ *
+ * Stroke types: "dot" (ㆍ), "ddot" (ㆍㆍ), "h" (ㅡ), "v" (ㅣ)
+ */
+export type VowelStroke = "dot" | "ddot" | "h" | "v" | "below_h" | "below_h2"
+
+const VOWEL_MAP: Record<string, string> = {
+  // 아래하(ㅗ), 이중 아래하(ㅛ) - 모음 쉽게 치기 위한 단일 스트로크
+  below_h: "ㅗ",
+  below_h2: "ㅛ",
+  // Single
+  h: "ㅡ",
+  v: "ㅣ",
+  // Two strokes
+  "v,dot": "ㅏ",
+  "v,ddot": "ㅑ",
+  "dot,v": "ㅓ",
+  "ddot,v": "ㅕ",
+  "dot,h": "ㅗ",
+  "ddot,h": "ㅛ",
+  "h,dot": "ㅜ",
+  "h,ddot": "ㅠ",
+  // below_h / below_h2 alias 조합
+  "below_h,v": "ㅓ",
+  "below_h2,v": "ㅕ",
+  "below_h,h": "ㅗ",
+  "below_h2,h": "ㅛ",
+  "v,below_h": "ㅏ",
+  "v,below_h2": "ㅑ",
+  "h,below_h": "ㅜ",
+  "h,below_h2": "ㅠ",
+  // Three strokes
+  "v,dot,v": "ㅐ",
+  "v,ddot,v": "ㅒ",
+  "dot,v,v": "ㅔ",
+  "ddot,v,v": "ㅖ",
+  "h,v": "ㅢ",
+  // Complex (compound vowels)
+  "dot,h,v,dot": "ㅘ",
+  "dot,h,v,ddot": "ㅙ",
+  "dot,h,v": "ㅚ",
+  "h,dot,dot,v": "ㅝ",
+  "h,dot,v": "ㅝ",
+  "h,ddot,v": "ㅝ",
+  "h,dot,dot,v,v": "ㅞ",
+  "h,dot,v,v": "ㅟ",
 }
 
 export function resolveVowelStrokes(strokes: VowelStroke[]): string | null {
-  const s = strokes.join("");
-  // Basic vowels
-  if (s === "v") return "ㅣ";
-  if (s === "h") return "ㅡ";
-  if (s === "dot") return "ㆍ";
+  const key = strokes.join(",")
+  return VOWEL_MAP[key] || null
+}
 
-  // Single dot combinations
-  if (s === "vdot") return "ㅏ";
-  if (s === "dotv") return "ㅓ";
-  if (s === "doth") return "ㅗ";
-  if (s === "hdot") return "ㅜ";
+export function hasVowelStrokeContinuation(strokes: VowelStroke[]): boolean {
+  const key = strokes.join(",")
+  const prefix = `${key},`
+  return Object.keys(VOWEL_MAP).some((k) => k.startsWith(prefix))
+}
 
-  // Double dot combinations (direct ddot)
-  if (s === "vddot") return "ㅑ";
-  if (s === "ddotv") return "ㅕ";
-  if (s === "ddoth") return "ㅛ";
-  if (s === "hddot") return "ㅠ";
+export function isConsonant(c: string): boolean {
+  return choIndex(c) >= 0
+}
 
-  // Double dot combinations (repeated dot)
-  if (s === "vdotdot") return "ㅑ";
-  if (s === "dotdotv") return "ㅕ";
-  if (s === "dotdoth") return "ㅛ";
-  if (s === "hdotdot") return "ㅠ";
+export function isVowel(v: string): boolean {
+  return jungIndex(v) >= 0
+}
 
-  return null;
+// Combined vowels that can be formed by adding a single vowel
+const COMBINE_JUNG: Record<string, string> = {
+  "ㅗㅏ": "ㅘ",
+  "ㅗㅐ": "ㅙ",
+  "ㅗㅣ": "ㅚ",
+  "ㅜㅓ": "ㅝ",
+  "ㅜㅔ": "ㅞ",
+  "ㅜㅣ": "ㅟ",
+  "ㅡㅣ": "ㅢ",
+}
+
+export function combineJungseong(a: string, b: string): string | null {
+  return COMBINE_JUNG[a + b] || null
+}
+
+/**
+ * IME State Machine
+ */
+export type IMEState =
+  | { type: "EMPTY" }
+  | { type: "CHO"; cho: number }
+  | { type: "JUNG"; cho: number; jung: number }
+  | { type: "JONG"; cho: number; jung: number; jong: number; jongChar: string }
+
+export interface IMEResult {
+  committed: string // finalized text to add to buffer
+  composing: string // currently composing syllable (display in preview)
+  state: IMEState
+}
+
+export function initialIMEState(): IMEState {
+  return { type: "EMPTY" }
+}
+
+export function processConsonant(state: IMEState, consonant: string): IMEResult {
+  const ci = choIndex(consonant)
+  if (ci < 0) return { committed: consonant, composing: "", state: { type: "EMPTY" } }
+
+  switch (state.type) {
+    case "EMPTY":
+      return {
+        committed: "",
+        composing: consonant,
+        state: { type: "CHO", cho: ci },
+      }
+
+    case "CHO":
+      // Commit the previous consonant as-is, start new
+      return {
+        committed: CHOSEONG[state.cho],
+        composing: consonant,
+        state: { type: "CHO", cho: ci },
+      }
+
+    case "JUNG": {
+      // Try to add as jongseong
+      const ji = jongIndex(consonant)
+      if (ji > 0) {
+        return {
+          committed: "",
+          composing: composeSyllable(state.cho, state.jung, ji),
+          state: { type: "JONG", cho: state.cho, jung: state.jung, jong: ji, jongChar: consonant },
+        }
+      }
+      // Can't be jongseong – commit current syllable, start new choseong
+      return {
+        committed: composeSyllable(state.cho, state.jung),
+        composing: consonant,
+        state: { type: "CHO", cho: ci },
+      }
+    }
+
+    case "JONG": {
+      // Try to combine double jongseong
+      const combined = combineJongseong(state.jongChar, consonant)
+      if (combined) {
+        const combJi = jongIndex(combined)
+        if (combJi > 0) {
+          return {
+            committed: "",
+            composing: composeSyllable(state.cho, state.jung, combJi),
+            state: { type: "JONG", cho: state.cho, jung: state.jung, jong: combJi, jongChar: combined },
+          }
+        }
+      }
+      // Commit current syllable, start new choseong
+      return {
+        committed: composeSyllable(state.cho, state.jung, state.jong),
+        composing: consonant,
+        state: { type: "CHO", cho: ci },
+      }
+    }
+  }
+}
+
+export function processVowel(state: IMEState, vowel: string): IMEResult {
+  const vi = jungIndex(vowel)
+  if (vi < 0) return { committed: vowel, composing: "", state: { type: "EMPTY" } }
+
+  switch (state.type) {
+    case "EMPTY":
+      // Standalone vowel
+      return {
+        committed: vowel,
+        composing: "",
+        state: { type: "EMPTY" },
+      }
+
+    case "CHO":
+      return {
+        committed: "",
+        composing: composeSyllable(state.cho, vi),
+        state: { type: "JUNG", cho: state.cho, jung: vi },
+      }
+
+    case "JUNG": {
+      // Try compound vowel
+      const combined = combineJungseong(JUNGSEONG[state.jung], vowel)
+      if (combined) {
+        const cvi = jungIndex(combined)
+        if (cvi >= 0) {
+          return {
+            committed: "",
+            composing: composeSyllable(state.cho, cvi),
+            state: { type: "JUNG", cho: state.cho, jung: cvi },
+          }
+        }
+      }
+      // Commit current, standalone vowel
+      return {
+        committed: composeSyllable(state.cho, state.jung),
+        composing: "",
+        state: { type: "EMPTY" },
+      }
+    }
+
+    case "JONG": {
+      // Decompose: the jongseong moves to become next syllable's choseong
+      const split = splitJongseong(state.jongChar)
+      if (split) {
+        // Double jongseong: first stays as jong, second becomes new cho
+        const [first, second] = split
+        const firstJi = jongIndex(first)
+        const secondCi = choIndex(second)
+        return {
+          committed: composeSyllable(state.cho, state.jung, firstJi),
+          composing: composeSyllable(secondCi, vi),
+          state: { type: "JUNG", cho: secondCi, jung: vi },
+        }
+      } else {
+        // Single jongseong: remove from current, use as next cho
+        const newCi = choIndex(state.jongChar)
+        return {
+          committed: composeSyllable(state.cho, state.jung),
+          composing: composeSyllable(newCi, vi),
+          state: { type: "JUNG", cho: newCi, jung: vi },
+        }
+      }
+    }
+  }
+}
+
+export function commitState(state: IMEState): string {
+  switch (state.type) {
+    case "EMPTY":
+      return ""
+    case "CHO":
+      return CHOSEONG[state.cho]
+    case "JUNG":
+      return composeSyllable(state.cho, state.jung)
+    case "JONG":
+      return composeSyllable(state.cho, state.jung, state.jong)
+  }
+}
+
+/** Backspace within the current syllable (IME buffer only). */
+export function processDelete(state: IMEState): IMEState {
+  switch (state.type) {
+    case "EMPTY":
+      return state
+    case "CHO":
+      return { type: "EMPTY" }
+    case "JUNG":
+      return { type: "CHO", cho: state.cho }
+    case "JONG": {
+      const split = splitJongseong(state.jongChar)
+      if (split) {
+        const [first] = split
+        const ji = jongIndex(first)
+        if (ji > 0) {
+          return {
+            type: "JONG",
+            cho: state.cho,
+            jung: state.jung,
+            jong: ji,
+            jongChar: first,
+          }
+        }
+      }
+      return { type: "JUNG", cho: state.cho, jung: state.jung }
+    }
+  }
 }

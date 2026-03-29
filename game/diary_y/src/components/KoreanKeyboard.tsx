@@ -1,6 +1,5 @@
 import React, { useState, useCallback, useRef, useEffect } from "react"
 import {
-  CHOSEONG,
   processConsonant,
   processVowel,
   processDelete,
@@ -126,7 +125,7 @@ export default function KoreanKeyboard({
         setTypedText(prev => prev + result.committed)
       }
       setIme(result.state)
-      // We don't close immediately to allow complex vowels like ㅘ
+      setVowelStrokes([])
     }
   }, [ime, vowelStrokes, setTypedText])
 

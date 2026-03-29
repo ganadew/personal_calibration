@@ -262,52 +262,48 @@ export default function Home() {
         )}
       </AnimatePresence>
 
-      {/* Added overlay assets only; existing UI remains untouched */}
-      <div className="absolute top-10 left-20 z-0 pointer-events-none">
-        <div className="relative">
-          <img
-            src="/assets/other_sign.png"
-            alt="시간 및 타이틀 구름 표지"
-            className="block w-[250px] h-auto"
-            draggable={false}
-          />
-          <div className="absolute inset-0 flex flex-col items-center justify-center leading-tight -translate-y-0">
-            <p className="cake-sign-text text-white text-[35px]">16:00</p>
-            <p className="cake-sign-text text-[#E9F2C7] text-[40px] mt-3">타르트 만들기</p>
-          </div>
-          <img
-            src="/assets/cake_time.png"
-            alt="타이머 캐릭터"
-            className="absolute top-[-10px] left-[-35px] w-[78px] h-auto"
-            draggable={false}
-          />
-        </div>
-      </div>
+     {/* 구름 PNG */}
+<div className="absolute top-1 left-3 z-10 pointer-events-none">
+  <img
+    src="/assets/cake_sign.png"
+    alt="시간 및 타이틀 구름 표지"
+    className="block w-[400px] h-auto"
+    draggable={false}
+  />
+</div>
 
-      <button
-        type="button"
-        onClick={handleNext}
-        aria-label="다음"
-        className="absolute right-6 bottom-0 z-40 bg-transparent border-0 p-0 cursor-pointer"
-      >
-        <img
-          src="/assets/cake_next.png"
-          alt="다음 캐릭터"
-          className="block w-[170px] h-auto"
-          draggable={false}
-        />
-      </button>
+{/* 텍스트 (완전 독립) */}
+<div className="absolute top-[90px] left-[126px] z-20 pointer-events-none">
+  <div className="flex flex-col items-center leading-tight">
+    <p className="cake-sign-text text-[#a38777] text-[37px]">16:00</p>
+    <p className="cake-sign-text text-[#6c402a] text-[40px] mt-2">타르트 만들기</p>
+  </div>
+</div>
+
+<button
+  type="button"
+  onClick={handleNext}
+  aria-label="다음"
+  className="absolute right-0 bottom-0 z-40 bg-transparent border-0 p-0 cursor-pointer"
+>
+  <img
+    src="/assets/cake_next.png"
+    alt="다음 캐릭터"
+    className="block w-[500px] h-auto translate-x-[100px]"
+    draggable={false}
+  />
+</button>
 
       <style jsx global>{`
         @font-face {
-          font-family: 'Griun';
-          src: url('/assets/Griun_Myoeunddobak-Rg.ttf') format('truetype');
+          font-family: 'MemomentKkukkukk';
+          src: url('/assets/MemomentKkukkukk.ttf') format('truetype');
           font-weight: normal;
           font-style: normal;
         }
 
         .cake-sign-text {
-          font-family: 'Griun', sans-serif;
+          font-family: 'MemomentKkukkukk', sans-serif;
           text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
           white-space: nowrap;
         }
