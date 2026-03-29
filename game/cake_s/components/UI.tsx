@@ -302,7 +302,6 @@ const ToolIcon = ({ type }: { type: ToolType }) => {
   return null;
 };
 
-// ...existing code...
 <>
   <style>
     {`
