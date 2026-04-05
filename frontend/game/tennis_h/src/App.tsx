@@ -3,48 +3,94 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { useGazeCursor } from '../../../contexts/gaze-cursor-context';
+import { useSettings } from '../../../contexts/settings-context';
 import { useEffect, useRef, useState } from 'react';
 import TennisGame from './components/TennisGame';
 
-const DWELL_MS = 1400;
-
 function DwellNextButton({ onActivate }: { onActivate: () => void }) {
-  const [progress, setProgress] = useState(0);
-  const timerRef = useRef<number | null>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const { normalizedGaze } = useGazeCursor();
+  const { dwellTime } = useSettings();
+  const dwellMs = Math.max(200, Math.round((Number(dwellTime) || 2) * 1000));
 
-  const reset = () => {
+  const [progress, setProgress] = useState(0);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pointerInsideRef = useRef(false);
+  const gazeRef = useRef(normalizedGaze);
+  gazeRef.current = normalizedGaze;
+  const onActivateRef = useRef(onActivate);
+  onActivateRef.current = onActivate;
+  const dwellMsRef = useRef(dwellMs);
+  dwellMsRef.current = dwellMs;
+  const dwellStartRef = useRef<number | null>(null);
+
+  const clearTimer = () => {
     if (timerRef.current) {
-      window.clearInterval(timerRef.current);
+      clearInterval(timerRef.current);
       timerRef.current = null;
     }
+    dwellStartRef.current = null;
     setProgress(0);
   };
 
-  const start = () => {
-    if (timerRef.current) return;
-    const startedAt = performance.now();
-    timerRef.current = window.setInterval(() => {
-      const ratio = Math.min((performance.now() - startedAt) / DWELL_MS, 1);
-      setProgress(ratio);
-      if (ratio >= 1) {
-        reset();
-        onActivate();
-      }
-    }, 33);
-  };
-
   useEffect(() => {
-    return () => reset();
+    let raf = 0;
+    const tick = () => {
+      const btn = btnRef.current;
+      let gazeIn = false;
+      const g = gazeRef.current;
+      if (btn && g) {
+        const r = btn.getBoundingClientRect();
+        const x = g.x * window.innerWidth;
+        const y = g.y * window.innerHeight;
+        const pad = 14;
+        gazeIn =
+          x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad;
+      }
+      const active = pointerInsideRef.current || gazeIn;
+      if (active) {
+        if (!timerRef.current) {
+          dwellStartRef.current = performance.now();
+          timerRef.current = window.setInterval(() => {
+            const start = dwellStartRef.current ?? performance.now();
+            const ratio = Math.min((performance.now() - start) / dwellMsRef.current, 1);
+            setProgress(ratio);
+            if (ratio >= 1) {
+              clearTimer();
+              onActivateRef.current();
+            }
+          }, 33);
+        }
+      } else if (timerRef.current) {
+        clearTimer();
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimer();
+    };
   }, []);
 
   return (
     <button
+      ref={btnRef}
       type="button"
       onClick={onActivate}
-      onMouseEnter={start}
-      onMouseLeave={reset}
-      onPointerEnter={start}
-      onPointerLeave={reset}
+      onMouseEnter={() => {
+        pointerInsideRef.current = true;
+      }}
+      onMouseLeave={() => {
+        pointerInsideRef.current = false;
+      }}
+      onPointerEnter={() => {
+        pointerInsideRef.current = true;
+      }}
+      onPointerLeave={() => {
+        pointerInsideRef.current = false;
+      }}
       aria-label="다음"
       className="absolute right-6 bottom-1 z-40 bg-transparent border-0 p-0 cursor-pointer"
     >
@@ -95,7 +141,6 @@ export default function App() {
         타겟을 클릭하여 공을 받아치세요!
       </div>
 
-      {/* ✅ 추가된 구름 UI */}
       <div className="absolute top-8 left-30 z-40 pointer-events-none">
         <div className="relative">
           <img

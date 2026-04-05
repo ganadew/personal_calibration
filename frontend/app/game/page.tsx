@@ -1,8 +1,16 @@
 "use client"
 
 import { useGazeCursor } from "@/contexts/gaze-cursor-context"
-import { useRouter } from "next/navigation"
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useRouter, useSearchParams } from "next/navigation"
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
 
 type Step =
   | { type: "video"; name: string; src: string }
@@ -26,8 +34,6 @@ function UnskippableVideo({
   const [errorText, setErrorText] = useState<string | null>(null)
   const triedMutedAutoplayRef = useRef(false)
   const advancedRef = useRef(false)
-  // 부모가 리렌더될 때마다 onEnded 참조가 바뀌면 effect가 재실행되어 advancedRef가 초기화될 수 있음
-  // → ended + 폴백 타이머가 각각 goNext()를 호출해 시퀀스가 두 칸 건너뛰는 버그가 발생할 수 있음
   const onEndedRef = useRef(onEnded)
   onEndedRef.current = onEnded
 
@@ -42,7 +48,6 @@ function UnskippableVideo({
     }
 
     const handleSeeking = () => {
-      // 사용자가 뒤로 스킵하려 하면, 가장 많이 재생된 지점으로 되돌립니다.
       if (v.currentTime > maxPlayed + 0.05) v.currentTime = maxPlayed
     }
 
@@ -65,7 +70,6 @@ function UnskippableVideo({
     v.addEventListener("ended", handleEnded)
     v.addEventListener("error", handleError)
 
-    // 일부 브라우저/코덱 조합에서 ended가 누락될 수 있어 시간 기준으로도 전환합니다.
     const fallbackTimer = window.setInterval(() => {
       if (!Number.isFinite(v.duration) || v.duration <= 0) return
       if (v.currentTime >= v.duration - 0.12) goNextOnce()
@@ -86,8 +90,6 @@ function UnskippableVideo({
     if (!v) return
     if (!userActivated) return
 
-    // 아이마우스 dwell click은 브라우저에서 user gesture로 인식되지 않을 수 있어,
-    // 우선 muted 재생으로 시작을 보장한 뒤 가능한 경우 사운드를 복구합니다.
     const tryStartPlayback = async () => {
       try {
         v.muted = false
@@ -101,10 +103,9 @@ function UnskippableVideo({
       try {
         v.muted = true
         await v.play()
-        // 재생이 시작된 뒤에는 음소거 해제를 다시 시도합니다.
         v.muted = false
       } catch {
-        // 재생 실패시 UI로 인해 다시 userActivated 될 때까지 대기
+        /* ignore */
       }
     }
 
@@ -130,11 +131,9 @@ function UnskippableVideo({
             playsInline
             controls={false}
             preload="metadata"
-            // download/재생속도 변경 같은 기능 제한은 브라우저별로 다릅니다.
             disablePictureInPicture
             onLoadedData={() => {
               if (!userActivated) return
-              // loadeddata 시점에도 재생 재시도 (자동 재생 정책 대응)
               const v = videoRef.current
               if (!v) return
               void v.play().catch(async () => {
@@ -168,11 +167,21 @@ function UnskippableVideo({
   )
 }
 
-export default function GamePage() {
+function GameFlow() {
   const router = useRouter()
+  const searchParams = useSearchParams()
   const { setEyeTrackingPaused } = useGazeCursor()
   const [sequenceIndex, setSequenceIndex] = useState(0)
   const [userActivated, setUserActivated] = useState(false)
+  const autoplayAppliedRef = useRef(false)
+
+  useLayoutEffect(() => {
+    if (autoplayAppliedRef.current) return
+    if (searchParams.get("autoplay") !== "1") return
+    autoplayAppliedRef.current = true
+    setUserActivated(true)
+    router.replace("/game", { scroll: false })
+  }, [router, searchParams])
 
   const steps = useMemo<Step[]>(() => {
     const tennisSrc = process.env.NEXT_PUBLIC_TENNIS_URL || "http://localhost:3001"
@@ -186,6 +195,7 @@ export default function GamePage() {
       {
         type: "transition",
         name: "to_baking",
+        bgSrc: "/game-flow/assets/tennis_to_cake.png",
         buttonSrc: "/game-flow/assets/t_to_cake.png",
       },
       { type: "video", name: "lets_baking", src: "/game-flow/lets_baking.mp4" },
@@ -215,7 +225,6 @@ export default function GamePage() {
       if (!nextGame) return
 
       if (currentStep.name === "diary_y") {
-        // diary_y의 "다음" 클릭 -> 메인 보드로 이동
         router.push("/home")
         return
       }
@@ -225,7 +234,7 @@ export default function GamePage() {
 
     window.addEventListener("message", onMessage)
     return () => window.removeEventListener("message", onMessage)
-  }, [router, sequenceIndex, steps])
+  }, [router, sequenceIndex, steps, goNext])
 
   const step = steps[sequenceIndex]
 
@@ -236,10 +245,7 @@ export default function GamePage() {
   }, [isVideoStep, setEyeTrackingPaused])
 
   return (
-    <div
-      className="relative h-screen w-screen overflow-hidden bg-black"
-      // 부모에 의해 iframe 포커스/오버레이 동작이 깔끔해지도록 기본 스타일을 맞춥니다.
-    >
+    <div className="relative h-screen w-screen overflow-hidden bg-black">
       <style>{`
         html, body { margin: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
       `}</style>
@@ -261,7 +267,7 @@ export default function GamePage() {
             <img
               src={step.bgSrc}
               alt=""
-              className="transition-bg block h-full w-full object-cover"
+              className="transition-bg block h-full w-full object-cover object-center"
               draggable={false}
             />
           ) : null}
@@ -287,7 +293,6 @@ export default function GamePage() {
           src={step.src}
           className="block h-full w-full border-0 bg-black"
           allow="autoplay; fullscreen"
-          // 이미지/영상처럼 전체 화면 UI를 담는 것이 목적이라 스크롤을 숨깁니다.
           style={{ overflow: "hidden" }}
         />
       )}
@@ -295,3 +300,16 @@ export default function GamePage() {
   )
 }
 
+export default function GamePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex h-screen w-screen items-center justify-center bg-black text-white">
+          로딩…
+        </div>
+      }
+    >
+      <GameFlow />
+    </Suspense>
+  )
+}

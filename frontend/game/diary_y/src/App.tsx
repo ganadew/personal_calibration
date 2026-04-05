@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { ChevronRight, Send, Keyboard } from 'lucide-react';
 import StarBackground from './components/StarBackground';
 import KoreanKeyboard from './components/KoreanKeyboard';
+import DwellPieProgress from './components/DwellPieProgress';
 import { AppScreen, DiaryData, Emotion } from './types';
 
 const EMOTION_COLORS: Record<Emotion, string> = {
@@ -91,14 +92,20 @@ export default function App() {
 >
   오늘 하루는 어떠셨나요?
 </motion.h1>
-            <motion.button
-              whileHover={{ scale: 1.05, boxShadow: "0 0 20px rgba(255,255,255,0.2)" }}
-              whileTap={{ scale: 0.95 }}
-              onClick={handleStart}
-              className="px-10 py-4 rounded-full border border-white/20 bg-white/5 backdrop-blur-sm text-lg tracking-widest hover:bg-white/10 transition-all flex items-center gap-3 mx-auto"
+            <DwellPieProgress
+              onDwellComplete={handleStart}
+              size={52}
+              className="mx-auto block"
             >
-              기록 시작하기 <ChevronRight size={20} />
-            </motion.button>
+              <motion.button
+                type="button"
+                whileHover={{ scale: 1.05, boxShadow: "0 0 20px rgba(255,255,255,0.2)" }}
+                whileTap={{ scale: 0.95 }}
+                className="px-10 py-4 rounded-full border border-white/20 bg-white/5 backdrop-blur-sm text-lg tracking-widest hover:bg-white/10 transition-all flex items-center gap-3 mx-auto"
+              >
+                기록 시작하기 <ChevronRight size={20} />
+              </motion.button>
+            </DwellPieProgress>
           </motion.div>
         )}
 
@@ -133,21 +140,26 @@ export default function App() {
                     Q1. 오늘 가장 기억에 남는 음식은?
                   </label>
                   <div className="relative">
-                    <motion.button
-                      type="button"
-                      whileHover={{ scale: 1.01 }}
-                      onClick={() => openKeyboard('food')}
-                      className="w-full bg-white/5 border-b-2 border-blue-500/30 p-3 cursor-pointer hover:border-blue-400 transition-colors text-lg flex items-center justify-between"
+                    <DwellPieProgress
+                      className="w-full block"
+                      size={44}
+                      onDwellComplete={() => openKeyboard('food')}
                     >
-                      <span className={diaryData.food || (activeField === 'food' && composing) ? 'text-white' : 'text-blue-300/50'}>
-                        {diaryData.food}
-                        {activeField === 'food' && (
-                          <span className="text-blue-400 border-b border-blue-400">{composing}</span>
-                        )}
-                        {!diaryData.food && activeField !== 'food' && "음식 이름을 입력하세요..."}
-                      </span>
-                      <Keyboard size={20} className="text-blue-400" />
-                    </motion.button>
+                      <motion.button
+                        type="button"
+                        whileHover={{ scale: 1.01 }}
+                        className="w-full bg-white/5 border-b-2 border-blue-500/30 p-3 cursor-pointer hover:border-blue-400 transition-colors text-lg flex items-center justify-between"
+                      >
+                        <span className={diaryData.food || (activeField === 'food' && composing) ? 'text-white' : 'text-blue-300/50'}>
+                          {diaryData.food}
+                          {activeField === 'food' && (
+                            <span className="text-blue-400 border-b border-blue-400">{composing}</span>
+                          )}
+                          {!diaryData.food && activeField !== 'food' && "음식 이름을 입력하세요..."}
+                        </span>
+                        <Keyboard size={20} className="text-blue-400" />
+                      </motion.button>
+                    </DwellPieProgress>
                   </div>
                 </section>
 
@@ -158,27 +170,33 @@ export default function App() {
                   </label>
                   <div className="grid grid-cols-3 md:grid-cols-5 gap-3">
                     {(['행복', '평범', '피곤', '짜증', '슬픔'] as Emotion[]).map((emotion) => (
-                      <motion.button
+                      <DwellPieProgress
                         key={emotion}
-                        whileHover={{ scale: 1.05, y: -2 }}
-                        whileTap={{ scale: 0.95 }}
-                        onClick={() => setDiaryData(prev => ({ ...prev, emotion }))}
-                        className={`
-                          py-3 rounded-lg border transition-all flex flex-col items-center gap-1
+                        className="w-full"
+                        size={40}
+                        onDwellComplete={() => setDiaryData(prev => ({ ...prev, emotion }))}
+                      >
+                        <motion.button
+                          type="button"
+                          whileHover={{ scale: 1.05, y: -2 }}
+                          whileTap={{ scale: 0.95 }}
+                          className={`
+                          w-full py-3 rounded-lg border transition-all flex flex-col items-center gap-1
                           ${diaryData.emotion === emotion 
                             ? 'bg-blue-600 text-white border-blue-400 shadow-lg shadow-blue-500/20' 
                             : 'bg-white/5 text-blue-200 border-blue-500/20 hover:border-blue-400'}
                         `}
-                      >
-                        <span className="text-xl">
-                          {emotion === '행복' && '😊'}
-                          {emotion === '평범' && '😐'}
-                          {emotion === '피곤' && '😴'}
-                          {emotion === '짜증' && '😡'}
-                          {emotion === '슬픔' && '😢'}
-                        </span>
-                        <span className="text-sm font-medium">{emotion}</span>
-                      </motion.button>
+                        >
+                          <span className="text-xl">
+                            {emotion === '행복' && '😊'}
+                            {emotion === '평범' && '😐'}
+                            {emotion === '피곤' && '😴'}
+                            {emotion === '짜증' && '😡'}
+                            {emotion === '슬픔' && '😢'}
+                          </span>
+                          <span className="text-sm font-medium">{emotion}</span>
+                        </motion.button>
+                      </DwellPieProgress>
                     ))}
                   </div>
                 </section>
@@ -190,63 +208,77 @@ export default function App() {
                   </label>
                   <div className="flex flex-wrap gap-2 mb-4">
                     {['학교', '공부', '운동', '친구', '휴식'].map((moment) => (
-                      <motion.button
+                      <DwellPieProgress
                         key={moment}
-                        whileHover={{ scale: 1.05 }}
-                        whileTap={{ scale: 0.95 }}
-                        onClick={() => {
+                        size={36}
+                        onDwellComplete={() => {
                           setDiaryData(prev => ({ ...prev, moment }));
                           setIsCustomMoment(false);
                         }}
-                        className={`
+                      >
+                        <motion.button
+                          type="button"
+                          whileHover={{ scale: 1.05 }}
+                          whileTap={{ scale: 0.95 }}
+                          className={`
                           px-4 py-2 rounded-full border transition-all
                           ${diaryData.moment === moment && !isCustomMoment
                             ? 'bg-blue-600 text-white border-blue-400 shadow-md' 
                             : 'bg-white/5 text-blue-200 border-blue-500/20 hover:border-blue-400'}
                         `}
-                      >
-                        {moment}
-                      </motion.button>
+                        >
+                          {moment}
+                        </motion.button>
+                      </DwellPieProgress>
                     ))}
-                    <motion.button
-                      whileHover={{ scale: 1.05 }}
-                      whileTap={{ scale: 0.95 }}
-                      onClick={() => setIsCustomMoment(true)}
-                      className={`
+                    <DwellPieProgress size={36} onDwellComplete={() => setIsCustomMoment(true)}>
+                      <motion.button
+                        type="button"
+                        whileHover={{ scale: 1.05 }}
+                        whileTap={{ scale: 0.95 }}
+                        className={`
                         px-4 py-2 rounded-full border transition-all
                         ${isCustomMoment ? 'bg-blue-600 text-white border-blue-400' : 'bg-white/5 text-blue-200 border-blue-500/20 hover:border-blue-400'}
                       `}
-                    >
-                      직접 입력
-                    </motion.button>
+                      >
+                        직접 입력
+                      </motion.button>
+                    </DwellPieProgress>
                   </div>
                   {isCustomMoment && (
-                    <motion.button
-                      type="button"
-                      initial={{ opacity: 0, height: 0 }}
-                      animate={{ opacity: 1, height: 'auto' }}
-                      onClick={() => openKeyboard('moment')}
-                      className="w-full bg-white/5 border-b-2 border-blue-500/30 p-2 cursor-pointer hover:border-blue-400 transition-colors text-white"
+                    <DwellPieProgress
+                      className="w-full block"
+                      size={44}
+                      onDwellComplete={() => openKeyboard('moment')}
                     >
-                      {diaryData.moment}
-                      {activeField === 'moment' && (
-                        <span className="text-blue-400 border-b border-blue-400">{composing}</span>
-                      )}
-                      {!diaryData.moment && activeField !== 'moment' && "순간을 기록하세요..."}
-                    </motion.button>
+                      <motion.button
+                        type="button"
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: 'auto' }}
+                        className="w-full bg-white/5 border-b-2 border-blue-500/30 p-2 cursor-pointer hover:border-blue-400 transition-colors text-white"
+                      >
+                        {diaryData.moment}
+                        {activeField === 'moment' && (
+                          <span className="text-blue-400 border-b border-blue-400">{composing}</span>
+                        )}
+                        {!diaryData.moment && activeField !== 'moment' && "순간을 기록하세요..."}
+                      </motion.button>
+                    </DwellPieProgress>
                   )}
                 </section>
               </div>
 
               <div className="mt-12 flex justify-center">
-                <motion.button
-                  whileHover={{ scale: 1.05, backgroundColor: '#2563eb' }}
-                  whileTap={{ scale: 0.95 }}
-                  onClick={handleSubmit}
-                  className="px-12 py-4 bg-blue-600 text-white rounded-full font-medium tracking-widest flex items-center gap-3 shadow-xl shadow-blue-900/40"
-                >
-                  기록 완료하기 <Send size={18} />
-                </motion.button>
+                <DwellPieProgress onDwellComplete={handleSubmit} size={52}>
+                  <motion.button
+                    type="button"
+                    whileHover={{ scale: 1.05, backgroundColor: '#2563eb' }}
+                    whileTap={{ scale: 0.95 }}
+                    className="px-12 py-4 bg-blue-600 text-white rounded-full font-medium tracking-widest flex items-center gap-3 shadow-xl shadow-blue-900/40"
+                  >
+                    기록 완료하기 <Send size={18} />
+                  </motion.button>
+                </DwellPieProgress>
               </div>
             </div>
           </motion.div>
@@ -402,17 +434,23 @@ export default function App() {
               >
                 <p className="text-white/60 text-sm tracking-widest uppercase mb-2">당신의 기록이 별이 되었습니다</p>
                 
-                <motion.button
-                  whileHover={{ scale: 1.05 }}
-                  whileTap={{ scale: 0.95 }}
-                  onClick={() => {
+                <DwellPieProgress
+                  className="mt-8 inline-block"
+                  size={44}
+                  onDwellComplete={() => {
                     setScreen('start');
                     setDiaryData({ food: '', emotion: null, moment: null });
                   }}
-                  className="mt-8 px-6 py-2 rounded-full border border-white/20 text-sm hover:bg-white/5 transition-colors"
                 >
-                  다시 기록하기
-                </motion.button>
+                  <motion.button
+                    type="button"
+                    whileHover={{ scale: 1.05 }}
+                    whileTap={{ scale: 0.95 }}
+                    className="px-6 py-2 rounded-full border border-white/20 text-sm hover:bg-white/5 transition-colors"
+                  >
+                    다시 기록하기
+                  </motion.button>
+                </DwellPieProgress>
               </motion.div>
             </div>
           </motion.div>
@@ -509,11 +547,12 @@ export default function App() {
         </div>
       </div>
 
-      <button
-        type="button"
-        onClick={handleNext}
+      <DwellPieProgress
+        onDwellComplete={handleNext}
+        size={56}
+        className="fixed right-6 bottom-1 z-40 border-0 bg-transparent p-0"
+        role="button"
         aria-label="다음"
-        className="fixed right-6 bottom-1 z-40 bg-transparent border-0 p-0 cursor-pointer"
       >
         <img
           src="/assets/diary_next.png"
@@ -521,7 +560,7 @@ export default function App() {
           className="block w-[170px] h-auto"
           draggable={false}
         />
-      </button>
+      </DwellPieProgress>
 
       <style>{`
         @font-face {

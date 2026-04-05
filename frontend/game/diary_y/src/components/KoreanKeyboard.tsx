@@ -197,12 +197,14 @@ export default function KoreanKeyboard({
           </div>
         </div>
         <div className="flex gap-2">
-          <button 
-            onClick={handleClose}
-            className="px-4 py-2 bg-stone-800 text-white rounded-lg text-sm font-bold hover:bg-stone-900 transition-colors"
-          >
-            완료
-          </button>
+          <DwellPieProgress duration={800} size={36} onDwellComplete={handleClose}>
+            <button
+              type="button"
+              className="px-4 py-2 bg-stone-800 text-white rounded-lg text-sm font-bold hover:bg-stone-900 transition-colors"
+            >
+              완료
+            </button>
+          </DwellPieProgress>
         </div>
       </div>
 
@@ -418,11 +420,10 @@ function VowelHelperOverlay({
           {...dwellProps("vowel-close-x")}
           size={40}
           duration={800}
-          color="#ef4444"
           onDwellComplete={onClose}
         >
           <button
-            onClick={onClose}
+            type="button"
             className="w-[40px] h-[40px] rounded-full bg-[#9ca3af] text-white text-[16px] font-bold flex items-center justify-center hover:bg-[#6b7280] shadow-md cursor-pointer border-2 border-white"
             aria-label="사방 닫기"
           >

@@ -108,6 +108,7 @@ const TennisGame: React.FC = () => {
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = THREE.PCFSoftShadowMap
     renderer.setClearColor(0x000000, 0)
+    renderer.domElement.style.pointerEvents = 'none'
     mountRef.current.appendChild(renderer.domElement)
 
     scene.add(new THREE.AmbientLight(0xffffff, 3))

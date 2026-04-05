@@ -39,7 +39,14 @@ function resolveWsUrl(): string {
   return `ws://localhost:${WS_PORT}`
 }
 
-export function GazeCursorProvider({ children }: { children: ReactNode }) {
+export function GazeCursorProvider({
+  children,
+  /** false면 WebSocket 시선만 제공하고 전역 커서/드웰 오버레이는 끔 (iframe 게임 등에서 자체 UI 사용 시) */
+  showOverlay = true,
+}: {
+  children: ReactNode
+  showOverlay?: boolean
+}) {
   const [connected, setConnected] = useState(false)
   const [normalizedGaze, setNormalizedGaze] = useState<NormalizedGaze | null>(null)
   const [eyeTrackingPaused, setEyeTrackingPausedState] = useState(false)
@@ -152,7 +159,7 @@ export function GazeCursorProvider({ children }: { children: ReactNode }) {
   return (
     <GazeCursorContext.Provider value={value}>
       {children}
-      <GazeCursorOverlay position={overlayPosition} />
+      {showOverlay ? <GazeCursorOverlay position={overlayPosition} /> : null}
     </GazeCursorContext.Provider>
   )
 }

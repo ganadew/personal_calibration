@@ -24,7 +24,7 @@ export function ProfileSetupForm() {
           alt: selected.alt,
         })
         setGlobalNickname(nickname.trim())
-        router.push("/game")
+        router.push("/intro")
       }
     }
   }, [nickname, router, selectedProfileId, setGlobalNickname, setSelectedProfile])

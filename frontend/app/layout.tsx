@@ -1,6 +1,6 @@
 import type { Metadata } from 'next'
 import { Analytics } from '@vercel/analytics/next'
-import { GazeCursorProvider } from '@/contexts/gaze-cursor-context'
+import { GazeRootProvider } from '@/components/gaze-root-provider'
 import { ProfileProvider } from '@/contexts/profile-context'
 import { SettingsProvider } from '@/contexts/settings-context'
 import { VirtualKeyboardOverlay } from '@/components/virtual-keyboard-overlay'
@@ -47,10 +47,10 @@ export default function RootLayout({
       <body className="font-sans antialiased">
         <SettingsProvider>
           <ProfileProvider>
-            <GazeCursorProvider>
+            <GazeRootProvider>
               {children}
               <VirtualKeyboardOverlay />
-            </GazeCursorProvider>
+            </GazeRootProvider>
           </ProfileProvider>
         </SettingsProvider>
         <Analytics />
