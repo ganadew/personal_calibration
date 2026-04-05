@@ -1,6 +1,6 @@
 "use client"
 
-import { createContext, useContext, useState, useEffect, ReactNode } from "react"
+import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from "react"
 
 interface SettingsContextType {
   darkMode: boolean
@@ -17,11 +17,41 @@ interface SettingsContextType {
 
 const SettingsContext = createContext<SettingsContextType | undefined>(undefined)
 
+/** 서버에 OPENAI_API_KEY 또는 TTS_HTTP_URL 이 있을 때만 true — 없으면 POST 503 을 내지 않고 브라우저 TTS 만 씀 */
+let httpTtsAvailabilityPromise: Promise<boolean> | null = null
+function getHttpTtsAvailability(): Promise<boolean> {
+  if (!httpTtsAvailabilityPromise) {
+    httpTtsAvailabilityPromise = fetch("/api/tts", { method: "GET", cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : { available: false }))
+      .then((data: unknown) => {
+        if (data && typeof data === "object" && "available" in data) {
+          return Boolean((data as { available: unknown }).available)
+        }
+        return false
+      })
+      .catch(() => false)
+  }
+  return httpTtsAvailabilityPromise
+}
+
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const [darkMode, setDarkMode] = useState(false)
   const [ttsVoice, setTtsVoice] = useState<"female" | "male">("female")
   const [pointerColor, setPointerColor] = useState("black")
   const [dwellTime, setDwellTime] = useState(2)
+
+  /** Chrome 등: getVoices() 가 voiceschanged 이후에만 채워지는 경우가 많음 */
+  const speechVoicesRef = useRef<SpeechSynthesisVoice[]>([])
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return
+    const sync = () => {
+      speechVoicesRef.current = window.speechSynthesis.getVoices()
+    }
+    sync()
+    window.speechSynthesis.addEventListener("voiceschanged", sync)
+    return () => window.speechSynthesis.removeEventListener("voiceschanged", sync)
+  }, [])
 
   // 다크모드는 각 컴포넌트에서 darkMode 상태를 사용하여 직접 적용
 
@@ -71,7 +101,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       const saved = window.localStorage.getItem("focus2:dwellTime")
       if (saved) {
         const v = Number(saved)
-        if (Number.isFinite(v) && v >= 2 && v <= 5) setDwellTime(v)
+        const halfStep = Math.abs(v * 2 - Math.round(v * 2)) < 1e-6
+        if (Number.isFinite(v) && halfStep && v >= 1 && v <= 4) setDwellTime(v)
       }
     } catch {
       /* ignore */
@@ -86,49 +117,175 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     }
   }, [dwellTime])
 
-  // TTS 함수
-  const speakText = (text: string) => {
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      // 이전 음성 중지
-      window.speechSynthesis.cancel()
-      
-      const utterance = new SpeechSynthesisUtterance(text)
-      utterance.lang = "ko-KR"
-      
-      // 음성 선택
-      const voices = window.speechSynthesis.getVoices()
-      const koreanVoices = voices.filter(v => v.lang.includes("ko"))
-      
-      if (koreanVoices.length > 0) {
-        if (ttsVoice === "female") {
-          // 여성 음성 찾기 (일반적으로 이름에 female, woman, 여성 등이 포함)
-          const femaleVoice = koreanVoices.find(v => 
-            v.name.toLowerCase().includes("female") || 
-            v.name.toLowerCase().includes("woman") ||
-            v.name.includes("여성") ||
-            v.name.includes("Yuna") ||
-            v.name.includes("Sora")
-          ) || koreanVoices[0]
-          utterance.voice = femaleVoice
-        } else {
-          // 남성 음성 찾기
-          const maleVoice = koreanVoices.find(v => 
-            v.name.toLowerCase().includes("male") || 
-            v.name.toLowerCase().includes("man") ||
-            v.name.includes("남성") ||
-            v.name.includes("Jihun")
-          ) || koreanVoices[koreanVoices.length > 1 ? 1 : 0]
-          utterance.voice = maleVoice
-        }
+  const httpAudioRef = useRef<HTMLAudioElement | null>(null)
+  const httpAudioUrlRef = useRef<string | null>(null)
+
+  const stopHttpTts = useCallback(() => {
+    const a = httpAudioRef.current
+    if (a) {
+      try {
+        a.pause()
+        a.src = ""
+      } catch {
+        /* ignore */
       }
-      
-      // 음성 특성 조정
-      utterance.pitch = ttsVoice === "female" ? 1.1 : 0.9
-      utterance.rate = 0.9
-      
-      window.speechSynthesis.speak(utterance)
+      httpAudioRef.current = null
     }
-  }
+    const u = httpAudioUrlRef.current
+    if (u) {
+      try {
+        URL.revokeObjectURL(u)
+      } catch {
+        /* ignore */
+      }
+      httpAudioUrlRef.current = null
+    }
+  }, [])
+
+  useEffect(() => () => stopHttpTts(), [stopHttpTts])
+
+  // 첫 포인터 입력 시 음성 합성 잠금 해제(일부 브라우저는 사용자 제스처 후에만 speak 허용)
+  useEffect(() => {
+    const unlock = () => {
+      try {
+        if (typeof window !== "undefined" && "speechSynthesis" in window) {
+          const u = new SpeechSynthesisUtterance("\u00A0")
+          u.volume = 0
+          window.speechSynthesis.speak(u)
+          window.speechSynthesis.cancel()
+        }
+      } catch {
+        /* ignore */
+      }
+      window.removeEventListener("pointerdown", unlock, true)
+    }
+    window.addEventListener("pointerdown", unlock, { capture: true, once: true })
+  }, [])
+
+  /** 브라우저 내장 TTS 폴백 */
+  const speakWithWebSpeech = useCallback((trimmed: string, voiceGender: "female" | "male") => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return
+
+    const synth = window.speechSynthesis
+    try {
+      synth.cancel()
+      if (synth.paused) synth.resume()
+    } catch {
+      /* ignore */
+    }
+
+    const utterance = new SpeechSynthesisUtterance(trimmed)
+    utterance.lang = "ko-KR"
+
+    let voices = speechVoicesRef.current
+    if (voices.length === 0) {
+      voices = synth.getVoices()
+      speechVoicesRef.current = voices
+    }
+    const koreanVoices = voices.filter((v) => v.lang.toLowerCase().includes("ko"))
+
+    if (koreanVoices.length > 0) {
+      if (voiceGender === "female") {
+        const femaleVoice =
+          koreanVoices.find(
+            (v) =>
+              v.name.toLowerCase().includes("female") ||
+              v.name.toLowerCase().includes("woman") ||
+              v.name.includes("여성") ||
+              v.name.includes("Yuna") ||
+              v.name.includes("Sora"),
+          ) || koreanVoices[0]
+        utterance.voice = femaleVoice
+      } else {
+        const maleVoice =
+          koreanVoices.find(
+            (v) =>
+              v.name.toLowerCase().includes("male") ||
+              v.name.toLowerCase().includes("man") ||
+              v.name.includes("남성") ||
+              v.name.includes("Jihun"),
+          ) || koreanVoices[koreanVoices.length > 1 ? 1 : 0]
+        utterance.voice = maleVoice
+      }
+    }
+
+    utterance.pitch = voiceGender === "female" ? 1.1 : 0.9
+    utterance.rate = 0.9
+    utterance.volume = 1
+
+    try {
+      synth.speak(utterance)
+    } catch {
+      /* ignore */
+    }
+  }, [])
+
+  // TTS: 서버에 키/URL 이 있을 때만 POST /api/tts, 없으면 바로 브라우저 speechSynthesis (503·콘솔 스팸 방지)
+  const speakText = useCallback(
+    (text: string) => {
+      if (typeof window === "undefined") return
+      const trimmed = text.trim()
+      if (!trimmed) return
+
+      stopHttpTts()
+      try {
+        window.speechSynthesis.cancel()
+      } catch {
+        /* ignore */
+      }
+
+      void (async () => {
+        try {
+          const httpEnabled = await getHttpTtsAvailability()
+          if (!httpEnabled) {
+            speakWithWebSpeech(trimmed, ttsVoice)
+            return
+          }
+
+          const res = await fetch("/api/tts", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text: trimmed, voice: ttsVoice }),
+          })
+
+          if (!res.ok) {
+            speakWithWebSpeech(trimmed, ttsVoice)
+            return
+          }
+
+          const blob = await res.blob()
+          const url = URL.createObjectURL(blob)
+          httpAudioUrlRef.current = url
+          const audio = new Audio()
+          httpAudioRef.current = audio
+          audio.src = url
+
+          const cleanup = () => {
+            if (httpAudioUrlRef.current === url) {
+              try {
+                URL.revokeObjectURL(url)
+              } catch {
+                /* ignore */
+              }
+              httpAudioUrlRef.current = null
+            }
+            if (httpAudioRef.current === audio) httpAudioRef.current = null
+          }
+
+          audio.onended = cleanup
+          audio.onerror = () => {
+            cleanup()
+            speakWithWebSpeech(trimmed, ttsVoice)
+          }
+
+          await audio.play()
+        } catch {
+          speakWithWebSpeech(trimmed, ttsVoice)
+        }
+      })()
+    },
+    [ttsVoice, speakWithWebSpeech, stopHttpTts],
+  )
 
   return (
     <SettingsContext.Provider value={{ 

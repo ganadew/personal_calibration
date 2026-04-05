@@ -252,11 +252,25 @@ function GazeCursorOverlay({ position }: { position: NormalizedGaze | null }) {
 
       // 버튼 + 입력(로그인 닉네임 같은 text input 포함)까지 폭넓게 잡아줌
       const selector =
-        "button, a[href], input:not([type='hidden']), textarea, [contenteditable='true'], [role='button'], [onclick], [tabindex]:not([tabindex='-1']), label, [data-focus-target]"
+        "button, a[href], input:not([type='hidden']), textarea, [contenteditable='true'], [role='button'], [onclick], [tabindex]:not([tabindex='-1']), label, [data-focus-target], [data-tts-utterance]"
       const target = el.closest(selector)
       if (!(target instanceof HTMLElement)) return null
       if (isDisabled(target)) return null
+      const ttsOnly = target.getAttribute("data-tts-utterance")
+      if (ttsOnly !== null && ttsOnly.trim() === "") return null
       return target
+    }
+
+    /** 홈 TTS 박스: 패딩만 맞춘 좌표는 button 조상이 없어 closest 가 실패할 수 있음 → 스택에서 data-tts-utterance 우선 */
+    const findTtsTargetFromPoint = (xPx: number, yPx: number): HTMLElement | null => {
+      const stack = document.elementsFromPoint(xPx, yPx)
+      for (const node of stack) {
+        if (!(node instanceof HTMLElement)) continue
+        if (isDisabled(node)) continue
+        const raw = node.getAttribute("data-tts-utterance")
+        if (raw !== null && raw.trim() !== "") return node
+      }
+      return null
     }
 
     const tick = (now: number) => {
@@ -264,11 +278,12 @@ function GazeCursorOverlay({ position }: { position: NormalizedGaze | null }) {
       const xPx = Math.round(x)
       const yPx = Math.round(y)
       const el = document.elementFromPoint(xPx, yPx)
-      const target = findClickableTarget(el)
+      const target = findTtsTargetFromPoint(xPx, yPx) ?? findClickableTarget(el)
 
       if (!target) {
         hoveredTargetRef.current = null
         hoverStartMsRef.current = null
+        lastClickedTargetRef.current = null
         setDwellOverlay((p) => ({ ...p, visible: false }))
         setDwellProgress(0)
         rafRef.current = window.requestAnimationFrame(tick)
@@ -285,6 +300,7 @@ function GazeCursorOverlay({ position }: { position: NormalizedGaze | null }) {
 
       // 같은 요소를 계속 응시 중인지 판별
       if (hoveredTargetRef.current !== target) {
+        lastClickedTargetRef.current = null
         hoveredTargetRef.current = target
         hoverStartMsRef.current = now
         setDwellProgress(0)
@@ -309,37 +325,46 @@ function GazeCursorOverlay({ position }: { position: NormalizedGaze | null }) {
         hoverStartMsRef.current = null
         setDwellProgress(0)
         try {
-          const focusTargetSelector = target.getAttribute("data-focus-target")
-          const mappedFocusTarget =
-            focusTargetSelector && focusTargetSelector.trim()
-              ? (document.querySelector(focusTargetSelector) as Element | null)
-              : null
-
-          // 입력이 필요한 UI는 먼저 focus + 가상키보드 오픈 이벤트
-          const inputLike =
-            mappedFocusTarget ??
-            (target.closest("input, textarea, [contenteditable='true']") as Element | null)
-          const maybeInput = inputLike ?? target
-          if (maybeInput instanceof HTMLInputElement || maybeInput instanceof HTMLTextAreaElement) {
-            maybeInput.focus()
+          const ttsAttr = target.getAttribute("data-tts-utterance")
+          if (ttsAttr !== null && ttsAttr !== "") {
             window.dispatchEvent(
-              new CustomEvent("focus2:openKeyboard", { detail: { element: maybeInput } }),
+              new CustomEvent<{ text: string }>("focus2:ttsDwell", {
+                detail: { text: ttsAttr },
+              }),
             )
-          } else if (maybeInput instanceof HTMLElement && maybeInput.isContentEditable) {
-            maybeInput.focus()
-            window.dispatchEvent(
-              new CustomEvent("focus2:openKeyboard", { detail: { element: maybeInput } }),
-            )
-          }
-          if (mappedFocusTarget instanceof HTMLElement) {
-            mappedFocusTarget.click()
           } else {
-            target.click()
+            const focusTargetSelector = target.getAttribute("data-focus-target")
+            const mappedFocusTarget =
+              focusTargetSelector && focusTargetSelector.trim()
+                ? (document.querySelector(focusTargetSelector) as Element | null)
+                : null
+
+            // 입력이 필요한 UI는 먼저 focus + 가상키보드 오픈 이벤트
+            const inputLike =
+              mappedFocusTarget ??
+              (target.closest("input, textarea, [contenteditable='true']") as Element | null)
+            const maybeInput = inputLike ?? target
+            if (maybeInput instanceof HTMLInputElement || maybeInput instanceof HTMLTextAreaElement) {
+              maybeInput.focus()
+              window.dispatchEvent(
+                new CustomEvent("focus2:openKeyboard", { detail: { element: maybeInput } }),
+              )
+            } else if (maybeInput instanceof HTMLElement && maybeInput.isContentEditable) {
+              maybeInput.focus()
+              window.dispatchEvent(
+                new CustomEvent("focus2:openKeyboard", { detail: { element: maybeInput } }),
+              )
+            }
+            if (mappedFocusTarget instanceof HTMLElement) {
+              mappedFocusTarget.click()
+            } else {
+              target.click()
+            }
+            // 일부 컴포넌트가 click()만으로 반응 안 할 때를 대비
+            ;(mappedFocusTarget instanceof HTMLElement ? mappedFocusTarget : target).dispatchEvent(
+              new MouseEvent("click", { bubbles: true, cancelable: true, view: window }),
+            )
           }
-          // 일부 컴포넌트가 click()만으로 반응 안 할 때를 대비
-          ;(mappedFocusTarget instanceof HTMLElement ? mappedFocusTarget : target).dispatchEvent(
-            new MouseEvent("click", { bubbles: true, cancelable: true, view: window }),
-          )
         } catch {
           /* ignore */
         }

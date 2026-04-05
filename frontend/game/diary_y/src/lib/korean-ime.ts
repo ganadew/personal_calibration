@@ -100,9 +100,7 @@ const VOWEL_MAP: Record<string, string> = {
   // 아래하(ㅗ), 이중 아래하(ㅛ) - 모음 쉽게 치기 위한 단일 스트로크
   below_h: "ㅗ",
   below_h2: "ㅛ",
-  // Single
-  h: "ㅡ",
-  v: "ㅣ",
+  // 단독 ㅡ/ㅣ는 맵에서 제외 — 사방에서 v/h 후 아래아 조합 또는 X로 확정
   // Two strokes
   "v,dot": "ㅏ",
   "v,ddot": "ㅑ",

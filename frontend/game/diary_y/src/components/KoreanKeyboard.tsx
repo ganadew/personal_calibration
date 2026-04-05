@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useRef, useEffect } from "react"
+import React, { useState, useCallback, useRef, useEffect, useLayoutEffect } from "react"
 import {
   processConsonant,
   processVowel,
@@ -25,16 +25,31 @@ const NUMBER_ROWS = [
   ["6", "7", "8", "9", "0"],
 ]
 
-// Punctuation marks
-const PUNCTUATION_ROW = [":", "@", "#", "*", "&", "~", "%", "-", "+", "=", "\\", "/", ".", ",", "?", "!"]
+// 기호 (두 줄)
+const PUNCTUATION_ROW_TOP = [":", "@", "#", "*", "&", "~", "%", "-"]
+const PUNCTUATION_ROW_BOTTOM = ["+", "=", "\\", "/", ".", ",", "?", "!"]
 
-// Vowel helpers for 천지인 style
-type VowelHelper = { label: string; stroke: VowelStroke | "clear"; position: "top" | "bottom" | "left" | "right" }
+const VOWEL_ROWS_DIRECT = [
+  ["ㅐ", "ㅔ", "ㅘ", "ㅙ", "ㅢ"],
+  ["ㅖ", "ㅒ", "ㅚ", "ㅟ", "ㅞ", "ㅝ"],
+]
+
+const NUM_KEY = 44
+const PUNCT_KEY = 34
+const VOWEL_KEY = 50
+const CTRL_H = 42
+
+// Vowel helpers for 천지인 style — ㅡ·ㅣ·점·쌍점·× 만 (점/쌍점이 단일·이중 아래아)
+type VowelHelper = {
+  label: string
+  stroke: VowelStroke | "clear"
+  position: "top" | "bottom" | "left" | "right"
+}
 const VOWEL_HELPERS: VowelHelper[] = [
-  { label: "\u2015", stroke: "h", position: "top" },       // ㅡ horizontal
-  { label: "|", stroke: "v", position: "bottom" },      // ㅣ vertical
-  { label: "\u2022", stroke: "dot", position: "left" },      // ㆍ dot
-  { label: "\u2022\u2022", stroke: "ddot", position: "right" },      // ᆢ double dot
+  { label: "\u2015", stroke: "h", position: "top" },
+  { label: "|", stroke: "v", position: "bottom" },
+  { label: "\u2022", stroke: "dot", position: "left" },
+  { label: "\u2022\u2022", stroke: "ddot", position: "right" },
 ]
 
 interface KoreanKeyboardProps {
@@ -42,6 +57,8 @@ interface KoreanKeyboardProps {
   typedText: string
   setTypedText: (text: string | ((prev: string) => string)) => void
   onComposingChange?: (composing: string) => void
+  /** 확정 문자 + 조합 중 글자 전체 (연결된 입력란 실시간 미러링) */
+  onDisplayTextChange?: (fullText: string) => void
   onClose: () => void
   onSwitchLanguage?: () => void
   gaze?: { x: number; y: number } | null
@@ -53,6 +70,7 @@ export default function KoreanKeyboard({
   typedText,
   setTypedText,
   onComposingChange,
+  onDisplayTextChange,
   onClose,
   onSwitchLanguage,
   gaze,
@@ -78,6 +96,10 @@ export default function KoreanKeyboard({
   useEffect(() => {
     onComposingChange?.(composing)
   }, [composing, onComposingChange])
+
+  useLayoutEffect(() => {
+    onDisplayTextChange?.(typedText + composing)
+  }, [typedText, composing, onDisplayTextChange])
 
   const handleChar = useCallback((char: string) => {
     setTypedText((prev) => prev + commitState(ime) + char)
@@ -115,19 +137,24 @@ export default function KoreanKeyboard({
       setVowelStrokes([])
       return
     }
-    const nextStrokes = [...vowelStrokes, stroke as VowelStroke]
-    setVowelStrokes(nextStrokes)
-
-    const vowelChar = resolveVowelStrokes(nextStrokes)
-    if (vowelChar) {
-      const result = processVowel(ime, vowelChar)
-      if (result.committed) {
-        setTypedText(prev => prev + result.committed)
+    setVowelStrokes((prev) => {
+      const nextStrokes = [...prev, stroke as VowelStroke]
+      const vowelChar = resolveVowelStrokes(nextStrokes)
+      if (vowelChar) {
+        queueMicrotask(() => {
+          setIme((currentIme) => {
+            const result = processVowel(currentIme, vowelChar)
+            if (result.committed) {
+              setTypedText((p) => p + result.committed)
+            }
+            return result.state
+          })
+        })
+        return []
       }
-      setIme(result.state)
-      setVowelStrokes([])
-    }
-  }, [ime, vowelStrokes, setTypedText])
+      return nextStrokes
+    })
+  }, [setTypedText])
 
   const handleDirectVowel = useCallback((v: string) => {
     const result = processVowel(ime, v)
@@ -139,10 +166,30 @@ export default function KoreanKeyboard({
     setVowelStrokes([])
   }, [ime, setTypedText])
 
-  const handleCloseVowelHelpers = useCallback(() => {
+  /** X: ㅣ·ㅡ만 친 상태면 그대로 확정, 아니면 사방만 닫기 */
+  const handleVowelXPress = useCallback(() => {
+    setVowelStrokes((strokes) => {
+      if (strokes.length === 1 && strokes[0] === "v") {
+        queueMicrotask(() => {
+          setIme((currentIme) => {
+            const result = processVowel(currentIme, "ㅣ")
+            if (result.committed) setTypedText((p) => p + result.committed)
+            return result.state
+          })
+        })
+      } else if (strokes.length === 1 && strokes[0] === "h") {
+        queueMicrotask(() => {
+          setIme((currentIme) => {
+            const result = processVowel(currentIme, "ㅡ")
+            if (result.committed) setTypedText((p) => p + result.committed)
+            return result.state
+          })
+        })
+      }
+      return []
+    })
     setActiveConsonantKey(null)
-    setVowelStrokes([])
-  }, [])
+  }, [setTypedText])
 
   const handleClose = useCallback(() => {
     const final = commitState(ime)
@@ -187,28 +234,11 @@ export default function KoreanKeyboard({
 
 
   return (
-    <div className="relative bg-[#f0f2f5] rounded-2xl shadow-2xl p-4 flex flex-col gap-4 overflow-visible" style={{ maxWidth: '95vw', width: 620 }}>
-      {/* Keyboard Display Area */}
-      <div className="w-full bg-white rounded-xl p-4 border-2 border-[#0566FF]/20 flex items-center justify-between shadow-inner">
-        <div className="flex flex-col">
-          <span className="text-[10px] text-[#0566FF] font-bold uppercase tracking-wider mb-1">입력 내용</span>
-          <div className="text-2xl font-bold text-[#1a1a1a] min-h-[32px]">
-            {typedText}<span className="text-[#0566FF] border-b-2 border-[#0566FF]">{composing}</span>
-          </div>
-        </div>
-        <div className="flex gap-2">
-          <DwellPieProgress duration={800} size={36} onDwellComplete={handleClose}>
-            <button
-              type="button"
-              className="px-4 py-2 bg-stone-800 text-white rounded-lg text-sm font-bold hover:bg-stone-900 transition-colors"
-            >
-              완료
-            </button>
-          </DwellPieProgress>
-        </div>
-      </div>
-
-      <div className="flex gap-4 overflow-visible">
+    <div
+      className="relative bg-[#f0f2f5] rounded-2xl shadow-2xl p-4 flex flex-col gap-3 overflow-visible"
+      style={{ maxWidth: "96vw", width: 920 }}
+    >
+      <div className="flex gap-5 overflow-visible">
         {/* LEFT: Consonant Grid */}
         <div className="flex flex-col items-center gap-1.5 pt-4 overflow-visible" ref={consonantGridRef}>
           {CONSONANT_ROWS.map((row, ri) => (
@@ -219,20 +249,26 @@ export default function KoreanKeyboard({
                 }
                 const isActive = activeConsonantKey === key
                 const dwellId = `consonant-${key}`
+                const consonantOthersBlocked =
+                  activeConsonantKey !== null && activeConsonantKey !== key
+                const cDwell = dwellProps(dwellId)
                 return (
                   <div key={ki} className="relative overflow-visible">
                     <DwellPieProgress
-                      {...dwellProps(dwellId)}
+                      {...cDwell}
                       size={60}
                       duration={800}
+                      blocked={cDwell.blocked || consonantOthersBlocked}
                       onDwellComplete={() => {
                         const el = consonantGridRef.current?.querySelector(`[data-key="${key}"]`) as HTMLElement | undefined
                         handleConsonant(key, el || undefined)
                       }}
                     >
                       <button
+                        type="button"
                         data-key={key}
                         className={`w-[60px] h-[60px] rounded-lg font-bold text-[20px] flex items-center justify-center transition-all
+                          ${consonantOthersBlocked ? "opacity-35" : ""}
                           ${isActive
                             ? "bg-[#0566FF] text-[#ffffff] shadow-md"
                             : "bg-[#ffffff] text-[#1a1a1a] shadow-sm hover:bg-[#e8f0ff]"
@@ -247,7 +283,7 @@ export default function KoreanKeyboard({
                       <VowelHelperOverlay
                         gaze={gaze}
                         onStroke={handleVowelStroke}
-                        onClose={handleCloseVowelHelpers}
+                        onXPress={handleVowelXPress}
                         strokes={vowelStrokes}
                         activeDwellId={activeDwellId}
                         setActiveDwellId={setActiveDwellId}
@@ -262,27 +298,39 @@ export default function KoreanKeyboard({
         </div>
 
         {/* RIGHT: Numbers + Controls + Vowels */}
-        <div className="flex flex-col gap-3 pt-4 flex-1">
+        <div className="flex flex-col gap-3 pt-4 flex-1 min-w-0">
           {/* Top row: Han/Eng toggle + Numbers */}
-          <div className="flex flex-col gap-1.5 items-center">
-            <div className="flex gap-1.5 items-center">
-              <DwellPieProgress {...dwellProps("haneng")} size={36} duration={800} onDwellComplete={() => onSwitchLanguage?.()}>
-                <button className="w-[36px] h-[36px] rounded bg-[#0566FF] text-[#ffffff] text-[11px] font-bold flex items-center justify-center shadow-sm hover:bg-[#0450cc]">
-                  {"한영"}
+          <div className="flex flex-col gap-2 items-center">
+            <div className="flex gap-2 items-center flex-wrap justify-center">
+              <DwellPieProgress {...dwellProps("haneng")} size={NUM_KEY} duration={800} onDwellComplete={() => onSwitchLanguage?.()}>
+                <button
+                  type="button"
+                  className="rounded bg-[#0566FF] text-[#ffffff] font-bold flex items-center justify-center shadow-sm hover:bg-[#0450cc]"
+                  style={{ width: NUM_KEY, height: NUM_KEY, fontSize: 13 }}
+                >
+                  한영
                 </button>
               </DwellPieProgress>
               {NUMBER_ROWS[0].map((n) => (
-                <DwellPieProgress {...dwellProps(`num-${n}`)} key={n} size={36} duration={800} onDwellComplete={() => handleChar(n)}>
-                  <button className="w-[36px] h-[36px] rounded bg-[#ffffff] text-[#1a1a1a] text-[16px] font-semibold flex items-center justify-center shadow-sm hover:bg-[#e8f0ff]">
+                <DwellPieProgress {...dwellProps(`num-${n}`)} key={n} size={NUM_KEY} duration={800} onDwellComplete={() => handleChar(n)}>
+                  <button
+                    type="button"
+                    className="rounded bg-[#ffffff] text-[#1a1a1a] font-semibold flex items-center justify-center shadow-sm hover:bg-[#e8f0ff]"
+                    style={{ width: NUM_KEY, height: NUM_KEY, fontSize: 22 }}
+                  >
                     {n}
                   </button>
                 </DwellPieProgress>
               ))}
             </div>
-            <div className="flex gap-1.5 justify-center">
+            <div className="flex gap-2 justify-center flex-wrap">
               {NUMBER_ROWS[1].map((n) => (
-                <DwellPieProgress {...dwellProps(`num-${n}`)} key={n} size={36} duration={800} onDwellComplete={() => handleChar(n)}>
-                  <button className="w-[36px] h-[36px] rounded bg-[#ffffff] text-[#1a1a1a] text-[16px] font-semibold flex items-center justify-center shadow-sm hover:bg-[#e8f0ff]">
+                <DwellPieProgress {...dwellProps(`num-${n}`)} key={n} size={NUM_KEY} duration={800} onDwellComplete={() => handleChar(n)}>
+                  <button
+                    type="button"
+                    className="rounded bg-[#ffffff] text-[#1a1a1a] font-semibold flex items-center justify-center shadow-sm hover:bg-[#e8f0ff]"
+                    style={{ width: NUM_KEY, height: NUM_KEY, fontSize: 22 }}
+                  >
                     {n}
                   </button>
                 </DwellPieProgress>
@@ -291,64 +339,83 @@ export default function KoreanKeyboard({
           </div>
 
           {/* Del + Enter + Space */}
-          <div className="flex gap-1.5 justify-center">
-            <DwellPieProgress {...dwellProps("del")} size={36} duration={800} onDwellComplete={handleDelete}>
-              <button className="w-[56px] h-[36px] rounded bg-[#ef4444] text-[#ffffff] text-[12px] font-bold flex items-center justify-center shadow-sm hover:bg-[#dc2626]">
+          <div className="flex gap-2 justify-center flex-wrap">
+            <DwellPieProgress {...dwellProps("del")} size={CTRL_H} duration={800} onDwellComplete={handleDelete}>
+              <button
+                type="button"
+                className="rounded bg-[#ef4444] text-[#ffffff] font-bold flex items-center justify-center shadow-sm hover:bg-[#dc2626]"
+                style={{ width: 68, height: CTRL_H, fontSize: 14 }}
+              >
                 Del
               </button>
             </DwellPieProgress>
-            <DwellPieProgress {...dwellProps("enter")} size={36} duration={800} onDwellComplete={handleEnter}>
-              <button className="w-[56px] h-[36px] rounded bg-[#0566FF] text-[#ffffff] text-[12px] font-bold flex items-center justify-center shadow-sm hover:bg-[#0450cc]">
+            <DwellPieProgress {...dwellProps("enter")} size={CTRL_H} duration={800} onDwellComplete={handleEnter}>
+              <button
+                type="button"
+                className="rounded bg-[#0566FF] text-[#ffffff] font-bold flex items-center justify-center shadow-sm hover:bg-[#0450cc]"
+                style={{ width: 68, height: CTRL_H, fontSize: 14 }}
+              >
                 Enter
               </button>
             </DwellPieProgress>
-            <DwellPieProgress {...dwellProps("space")} size={36} duration={800} onDwellComplete={handleSpace}>
-              <button className="w-[70px] h-[36px] rounded bg-[#ffffff] text-[#9ca3af] text-[12px] font-medium flex items-center justify-center shadow-sm hover:bg-[#e8f0ff]">
+            <DwellPieProgress {...dwellProps("space")} size={CTRL_H} duration={800} onDwellComplete={handleSpace}>
+              <button
+                type="button"
+                className="rounded bg-[#ffffff] text-[#9ca3af] font-medium flex items-center justify-center shadow-sm hover:bg-[#e8f0ff]"
+                style={{ width: 96, height: CTRL_H, fontSize: 13 }}
+              >
                 Space
               </button>
             </DwellPieProgress>
           </div>
 
-          {/* Punctuation row */}
-          <div className="flex gap-1 flex-wrap justify-center">
-            {PUNCTUATION_ROW.map((p) => (
-              <DwellPieProgress {...dwellProps(`punct-${p}`)} key={p} size={28} duration={800} onDwellComplete={() => handleChar(p)}>
-                <button className="w-[28px] h-[28px] rounded bg-[#e5e7eb] text-[#1a1a1a] text-[13px] font-medium flex items-center justify-center shadow-sm hover:bg-[#d1d5db]">
-                  {p}
-                </button>
-              </DwellPieProgress>
-            ))}
+          {/* 기호 (두 줄) */}
+          <div className="flex flex-col gap-1.5">
+            <div className="flex gap-1.5 flex-wrap justify-center">
+              {PUNCTUATION_ROW_TOP.map((p) => (
+                <DwellPieProgress {...dwellProps(`punct-${p}`)} key={p} size={PUNCT_KEY} duration={800} onDwellComplete={() => handleChar(p)}>
+                  <button
+                    type="button"
+                    className="rounded bg-[#e5e7eb] text-[#1a1a1a] font-medium flex items-center justify-center shadow-sm hover:bg-[#d1d5db]"
+                    style={{ width: PUNCT_KEY, height: PUNCT_KEY, fontSize: 17 }}
+                  >
+                    {p}
+                  </button>
+                </DwellPieProgress>
+              ))}
+            </div>
+            <div className="flex gap-1.5 flex-wrap justify-center">
+              {PUNCTUATION_ROW_BOTTOM.map((p) => (
+                <DwellPieProgress {...dwellProps(`punct-${p}`)} key={p} size={PUNCT_KEY} duration={800} onDwellComplete={() => handleChar(p)}>
+                  <button
+                    type="button"
+                    className="rounded bg-[#e5e7eb] text-[#1a1a1a] font-medium flex items-center justify-center shadow-sm hover:bg-[#d1d5db]"
+                    style={{ width: PUNCT_KEY, height: PUNCT_KEY, fontSize: 17 }}
+                  >
+                    {p}
+                  </button>
+                </DwellPieProgress>
+              ))}
+            </div>
           </div>
 
-          {/* Vowel keys */}
-          <div className="flex flex-col gap-1.5">
-            <div className="flex gap-1.5 justify-center">
-              {["ㅏ","ㅓ","ㅗ","ㅜ","ㅡ"].map((v) => (
-                <DwellPieProgress {...dwellProps(`vowel-${v}`)} key={v} size={42} duration={800} onDwellComplete={() => handleDirectVowel(v)}>
-                  <button className="w-[42px] h-[42px] rounded bg-[#ffffff] text-[#1a1a1a] text-[18px] font-semibold flex items-center justify-center shadow-sm hover:bg-[#e8f0ff]">
-                    {v}
-                  </button>
-                </DwellPieProgress>
-              ))}
-            </div>
-            <div className="flex gap-1.5 justify-center">
-              {["ㅑ","ㅕ","ㅛ","ㅠ","ㅣ"].map((v) => (
-                <DwellPieProgress {...dwellProps(`vowel-${v}`)} key={v} size={42} duration={800} onDwellComplete={() => handleDirectVowel(v)}>
-                  <button className="w-[42px] h-[42px] rounded bg-[#ffffff] text-[#1a1a1a] text-[18px] font-semibold flex items-center justify-center shadow-sm hover:bg-[#e8f0ff]">
-                    {v}
-                  </button>
-                </DwellPieProgress>
-              ))}
-            </div>
-            <div className="flex gap-1.5 justify-center">
-              {["ㅐ","ㅔ","ㅘ","ㅙ","ㅢ"].map((v) => (
-                <DwellPieProgress {...dwellProps(`vowel-${v}`)} key={v} size={42} duration={800} onDwellComplete={() => handleDirectVowel(v)}>
-                  <button className="w-[42px] h-[42px] rounded bg-[#ffffff] text-[#1a1a1a] text-[16px] font-semibold flex items-center justify-center shadow-sm hover:bg-[#e8f0ff]">
-                    {v}
-                  </button>
-                </DwellPieProgress>
-              ))}
-            </div>
+          {/* 직접 탭 모음 (천지인 사방으로 ㅏ/ㅓ/ㅗ/ㅜ 등 입력) */}
+          <div className="flex flex-col gap-2">
+            {VOWEL_ROWS_DIRECT.map((row, ri) => (
+              <div key={ri} className="flex gap-2 justify-center flex-wrap">
+                {row.map((v) => (
+                  <DwellPieProgress {...dwellProps(`vowel-${v}`)} key={v} size={VOWEL_KEY} duration={800} onDwellComplete={() => handleDirectVowel(v)}>
+                    <button
+                      type="button"
+                      className="rounded bg-[#ffffff] text-[#1a1a1a] font-semibold flex items-center justify-center shadow-sm hover:bg-[#e8f0ff]"
+                      style={{ width: VOWEL_KEY, height: VOWEL_KEY, fontSize: 22 }}
+                    >
+                      {v}
+                    </button>
+                  </DwellPieProgress>
+                ))}
+              </div>
+            ))}
           </div>
 
           {/* Close Button */}
@@ -372,7 +439,7 @@ export default function KoreanKeyboard({
 function VowelHelperOverlay({
   gaze,
   onStroke,
-  onClose,
+  onXPress,
   strokes,
   activeDwellId,
   setActiveDwellId,
@@ -380,7 +447,8 @@ function VowelHelperOverlay({
 }: {
   gaze?: { x: number; y: number } | null
   onStroke: (s: VowelStroke | "clear") => void
-  onClose: () => void
+  /** ×: ㅣ/ㅡ 단독 확정 또는 사방 닫기 */
+  onXPress: () => void
   strokes: VowelStroke[]
   activeDwellId: string | null
   setActiveDwellId: (value: string | null | ((prev: string | null) => string | null)) => void
@@ -420,7 +488,7 @@ function VowelHelperOverlay({
           {...dwellProps("vowel-close-x")}
           size={40}
           duration={800}
-          onDwellComplete={onClose}
+          onDwellComplete={onXPress}
         >
           <button
             type="button"

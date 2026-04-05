@@ -27,6 +27,35 @@ const PLATE_IMAGE_MAP: Record<string, string> = {
   'Happy Birthday!': '/assets/HBD_deco.png',
 };
 
+const DEFAULT_CAKE_BG = '/assets/cake_backgraound.png';
+
+const FRUIT_BG_MAP: Partial<Record<IngredientType, string>> = {
+  [IngredientType.BLUEBERRY]: '/assets/c_b.jpg',
+  [IngredientType.MUSCAT]: '/assets/c_g.jpg',
+  [IngredientType.STRAWBERRY]: '/assets/c_s.jpg',
+};
+
+function creamCompositeBg(fruit: IngredientType): string | null {
+  switch (fruit) {
+    case IngredientType.BLUEBERRY:
+      return '/assets/c_b_c.jpg';
+    case IngredientType.MUSCAT:
+      return '/assets/c_g_c.jpg';
+    case IngredientType.STRAWBERRY:
+      return '/assets/c_s_c.jpg';
+    default:
+      return null;
+  }
+}
+
+function isFruitType(t: IngredientType): boolean {
+  return (
+    t === IngredientType.STRAWBERRY ||
+    t === IngredientType.BLUEBERRY ||
+    t === IngredientType.MUSCAT
+  );
+}
+
 /** 3D 타 위 드웰 링(시선 배치용) — 재료 버튼 링은 IngredientBtn 의 DwellActionButton 에서 별도 조정 */
 const RING_R = 42;
 const RING_C = 2 * Math.PI * RING_R;
@@ -43,6 +72,7 @@ function DwellActionButton({
   ringContainerClassName,
   /** 설정의 dwellTime 대신 고정 ms (예: 다음 버튼 2초) */
   dwellMsOverride,
+  disabled = false,
 }: {
   onActivate: () => void;
   className?: string;
@@ -55,6 +85,7 @@ function DwellActionButton({
   /** 있으면 링을 이 래퍼 정중앙에 두고(다음 캐릭터 이미지 등), 버튼 히트는 전체 유지 */
   ringContainerClassName?: string;
   dwellMsOverride?: number;
+  disabled?: boolean;
 }) {
   const btnRef = useRef<HTMLButtonElement>(null);
   const { normalizedGaze } = useGazeCursor();
@@ -156,6 +187,24 @@ function DwellActionButton({
     </div>
   );
 
+  if (disabled) {
+    return (
+      <button
+        type="button"
+        disabled
+        aria-disabled
+        aria-label={ariaLabel}
+        className={`${className} cursor-not-allowed opacity-45`}
+      >
+        {ringContainerClassName ? (
+          <div className={ringContainerClassName}>{children}</div>
+        ) : (
+          <div className="relative">{children}</div>
+        )}
+      </button>
+    );
+  }
+
   return (
     <button
       ref={btnRef}
@@ -195,6 +244,10 @@ export default function Home() {
   const [selectedIngredient, setSelectedIngredient] = useState<IngredientType | null>(null);
   const [showChocoModal, setShowChocoModal] = useState(false);
   const [chocoText, setChocoText] = useState<string | null>(null);
+  const [backgroundUrl, setBackgroundUrl] = useState(DEFAULT_CAKE_BG);
+  const [fruitPickedOnce, setFruitPickedOnce] = useState(false);
+  const [lastFruitForBg, setLastFruitForBg] = useState<IngredientType | null>(null);
+  const [preDecorationComplete, setPreDecorationComplete] = useState(false);
 
   const onDwellProgress = useCallback((progress: number, cx?: number, cy?: number) => {
     setDwellOverlay((prev) => ({
@@ -224,12 +277,14 @@ export default function Home() {
 
   useEffect(() => {
     if (!containerRef.current || gameSceneRef.current) return;
-    gameSceneRef.current = new GameScene(
+    const scene = new GameScene(
       containerRef.current,
       setGameState,
       onDwellProgress,
       () => pointerGetterRef.current()
     );
+    scene.setDecoratingInteractionEnabled(false);
+    gameSceneRef.current = scene;
 
     return () => {
       if (gameSceneRef.current) {
@@ -239,7 +294,28 @@ export default function Home() {
     };
   }, [onDwellProgress]);
 
+  useEffect(() => {
+    gameSceneRef.current?.setDecoratingInteractionEnabled(preDecorationComplete);
+  }, [preDecorationComplete]);
+
   const handleSelectIngredient = (type: IngredientType) => {
+    if (!preDecorationComplete) {
+      if (isFruitType(type)) {
+        setFruitPickedOnce(true);
+        setLastFruitForBg(type);
+        const url = FRUIT_BG_MAP[type];
+        if (url) setBackgroundUrl(url);
+      } else if (
+        type === IngredientType.CREAM_BLUEBERRY &&
+        fruitPickedOnce &&
+        lastFruitForBg !== null
+      ) {
+        const composite = creamCompositeBg(lastFruitForBg);
+        if (composite) setBackgroundUrl(composite);
+      }
+      setSelectedIngredient(type);
+      return;
+    }
     if (gameSceneRef.current) {
       gameSceneRef.current.selectIngredient(type);
       setSelectedIngredient(type);
@@ -247,6 +323,7 @@ export default function Home() {
   };
 
   const handleFinish = () => {
+    setPreDecorationComplete(true);
     setShowChocoModal(true);
   };
 
@@ -270,19 +347,28 @@ export default function Home() {
   const handleReset = () => {
     if (gameSceneRef.current) {
       gameSceneRef.current.reset();
-      setSelectedIngredient(null);
-      setChocoText(null);
     }
+    setSelectedIngredient(null);
+    setChocoText(null);
+    setFruitPickedOnce(false);
+    setLastFruitForBg(null);
+    setBackgroundUrl(DEFAULT_CAKE_BG);
+    setPreDecorationComplete(false);
   };
 
   return (
     <main className="relative w-full h-screen overflow-hidden">
       <div
-        className="absolute inset-0 z-0 bg-cover bg-center bg-no-repeat pointer-events-none"
-        style={{ backgroundImage: 'url(/assets/cake_backgraound.png)' }}
+        className="absolute inset-0 z-0 bg-cover bg-center bg-no-repeat pointer-events-none transition-[background-image] duration-500"
+        style={{ backgroundImage: `url(${backgroundUrl})` }}
         aria-hidden
       />
-      <div ref={containerRef} className="absolute inset-0 z-[1]" />
+      <div
+        ref={containerRef}
+        className={`absolute inset-0 z-[1] transition-opacity duration-500 ${
+          preDecorationComplete ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
+      />
 
       {(gameState === GameState.INGREDIENT_SELECTED || gameState === GameState.CREAM_SELECTED) &&
         dwellOverlay.progress > 0 && (
@@ -324,7 +410,7 @@ export default function Home() {
           </div>
         )}
 
-      {gameState === GameState.IDLE && (
+      {gameState === GameState.IDLE && !preDecorationComplete && (
         <div className="absolute top-0 left-0 w-full p-6 pointer-events-none z-[15] flex justify-center">
           <motion.div
             initial={{ y: -50, opacity: 0 }}
@@ -368,7 +454,7 @@ export default function Home() {
         </div>
       )}
 
-      {gameState !== GameState.COMPLETE && (
+      {gameState !== GameState.COMPLETE && !preDecorationComplete && (
         <motion.div
           initial={{ y: 100, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
@@ -416,24 +502,28 @@ export default function Home() {
                 type={IngredientType.CREAM_VANILLA}
                 onClick={() => handleSelectIngredient(IngredientType.CREAM_VANILLA)}
                 active={selectedIngredient === IngredientType.CREAM_VANILLA}
+                disabled={!fruitPickedOnce}
               />
               <IngredientBtn
                 name="갈색 크림"
                 type={IngredientType.CREAM_CHOCO}
                 onClick={() => handleSelectIngredient(IngredientType.CREAM_CHOCO)}
                 active={selectedIngredient === IngredientType.CREAM_CHOCO}
+                disabled={!fruitPickedOnce}
               />
               <IngredientBtn
                 name="빨간 크림"
                 type={IngredientType.CREAM_STRAWBERRY}
                 onClick={() => handleSelectIngredient(IngredientType.CREAM_STRAWBERRY)}
                 active={selectedIngredient === IngredientType.CREAM_STRAWBERRY}
+                disabled={!fruitPickedOnce}
               />
               <IngredientBtn
                 name="노란 크림"
                 type={IngredientType.CREAM_BLUEBERRY}
                 onClick={() => handleSelectIngredient(IngredientType.CREAM_BLUEBERRY)}
                 active={selectedIngredient === IngredientType.CREAM_BLUEBERRY}
+                disabled={!fruitPickedOnce}
               />
             </div>
 
@@ -501,6 +591,7 @@ export default function Home() {
                   onActivate={() => {
                     setShowChocoModal(false);
                     setChocoText(null);
+                    setPreDecorationComplete(false);
                   }}
                   ariaLabel="취소"
                   ringSize={40}
@@ -596,16 +687,19 @@ function IngredientBtn({
   type,
   onClick,
   active,
+  disabled = false,
 }: {
   name: string;
   type: IngredientType;
   onClick: () => void;
   active: boolean;
+  disabled?: boolean;
 }) {
   const src = INGREDIENT_ICONS[type];
   return (
     <DwellActionButton
       onActivate={onClick}
+      disabled={disabled}
       ariaLabel={name}
       ringSize={56}
       ringStrokeWidth={6}

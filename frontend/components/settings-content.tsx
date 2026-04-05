@@ -23,22 +23,19 @@ export function SettingsContent() {
   const [expandedSection, setExpandedSection] = useState<string | null>(null)
   const [isDragging, setIsDragging] = useState(false)
 
-  // 슬라이더 설정
-  const minValue = 2
-  const maxValue = 5
+  const minValue = 1
+  const maxValue = 4
   const step = 0.5
-  const tickValues = [2.5, 3, 3.5, 4, 4.5]
+  const dwellOptions = [1, 1.5, 2, 2.5, 3, 3.5, 4] as const
 
-  // 값을 퍼센트로 변환
   const valueToPercent = (value: number) => {
     return ((value - minValue) / (maxValue - minValue)) * 100
   }
 
-  // 슬라이더 드래그 핸들러
   const handleSliderInteraction = (e: React.MouseEvent<HTMLDivElement> | React.TouchEvent<HTMLDivElement>) => {
     const slider = e.currentTarget
     const rect = slider.getBoundingClientRect()
-    const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX
+    const clientX = "touches" in e ? e.touches[0].clientX : e.clientX
     const percent = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100))
     const rawValue = minValue + (percent / 100) * (maxValue - minValue)
     const snappedValue = Math.round(rawValue / step) * step
@@ -80,7 +77,6 @@ export function SettingsContent() {
         {showProfileSelector ? (
           <div className="flex-1 rounded-2xl bg-gray-100 p-8">
             <div className="flex flex-col">
-              {/* 프로필 이미지와 정보 */}
               <div className="mb-6 flex items-center gap-6">
                 <div className="relative h-28 w-28 overflow-hidden rounded-full border-4 border-purple-100">
                   <Image
@@ -101,7 +97,6 @@ export function SettingsContent() {
                 </div>
               </div>
 
-              {/* 프로필 선택 영역 */}
               <div className="mb-auto rounded-2xl bg-yellow-50 p-6" style={{ width: "fit-content" }}>
                 <div className="flex gap-6">
                   {profileOptions.map((profile) => (
@@ -124,7 +119,6 @@ export function SettingsContent() {
                 </div>
               </div>
 
-              {/* 완료 버튼 */}
               <div className="mt-auto flex justify-center pt-8">
                 <button
                   onClick={() => {
@@ -146,7 +140,6 @@ export function SettingsContent() {
             {/* 왼쪽 프로필 카드 */}
             <div className="w-80 rounded-2xl bg-gray-100 p-6">
               <div className="flex flex-col items-center">
-                {/* 프로필 이미지 */}
                 <div className="relative mb-4 h-32 w-32 overflow-hidden rounded-full border-4 border-purple-100">
                   <Image
                     src={selectedProfile.src}
@@ -156,12 +149,10 @@ export function SettingsContent() {
                   />
                 </div>
 
-                {/* 닉네임 */}
                 <div className="mb-4 flex items-center gap-1">
                   <span className="text-xl font-semibold text-foreground">{nickname || "닉네임"}</span>
                 </div>
 
-                {/* 프로필 수정 버튼 */}
                 <button
                   onClick={() => setShowProfileSelector(true)}
                   className="rounded-full px-6 py-2 text-sm font-medium text-white"
@@ -175,6 +166,7 @@ export function SettingsContent() {
             {/* 오른쪽 설정 패널 */}
             <div className="flex-1 rounded-2xl bg-blue-50/70 p-6">
               <div className="space-y-2">
+
                 {/* 캘리브레이션 데이터 */}
                 <div className="border-b border-gray-200 py-4">
                   <button
@@ -193,90 +185,103 @@ export function SettingsContent() {
 
                   {expandedSection === "calibration" && (
                     <div className="mt-3 rounded-2xl bg-gray-200 p-6">
-                      <p className="mb-6 text-center text-sm text-gray-600">dwell time 조정</p>
-                      <div className="flex items-center gap-6">
-                        {/* 왼쪽 최소값 */}
-                        <span className="text-2xl font-bold text-gray-700 w-5 text-center">2</span>
+                      <p className="mb-6 text-center text-sm text-gray-600">
+                        dwell time 조정 (숫자 또는 슬라이더 막대 위치에 시선을 두면 프로그레스 후 해당 초로 설정)
+                      </p>
 
-                        {/* 커스텀 슬라이더 */}
-                        <div
-                          className="relative flex-1 cursor-pointer select-none"
-                          style={{ paddingTop: "12px", paddingBottom: "32px" }}
-                          onMouseDown={(e) => {
-                            setIsDragging(true)
-                            handleSliderInteraction(e)
-                          }}
-                          onMouseMove={(e) => {
-                            if (isDragging) handleSliderInteraction(e)
-                          }}
-                          onMouseUp={() => setIsDragging(false)}
-                          onMouseLeave={() => setIsDragging(false)}
-                          onTouchStart={(e) => {
-                            setIsDragging(true)
-                            handleSliderInteraction(e)
-                          }}
-                          onTouchMove={(e) => {
-                            if (isDragging) handleSliderInteraction(e)
-                          }}
-                          onTouchEnd={() => setIsDragging(false)}
-                        >
-                          {/* 슬라이더 트랙 (얇은 파란색 라인) */}
+                      {/* ✅ 슬라이더 영역 — 크기 키움 */}
+                      <div className="mx-auto w-full max-w-xl">
+                        <div className="relative h-[130px] select-none">
+
+                          {/* 드래그 영역 */}
                           <div
-                            className="relative w-full rounded-full"
-                            style={{ height: "3px", backgroundColor: "#3b82f6" }}
+                            className="absolute left-0 right-0 top-7 z-0 h-14 cursor-pointer rounded-md"
+                            onMouseDown={(e) => {
+                              setIsDragging(true)
+                              handleSliderInteraction(e)
+                            }}
+                            onMouseMove={(e) => {
+                              if (isDragging) handleSliderInteraction(e)
+                            }}
+                            onMouseUp={() => setIsDragging(false)}
+                            onMouseLeave={() => setIsDragging(false)}
+                            onTouchStart={(e) => {
+                              setIsDragging(true)
+                              handleSliderInteraction(e)
+                            }}
+                            onTouchMove={(e) => {
+                              if (isDragging) handleSliderInteraction(e)
+                            }}
+                            onTouchEnd={() => setIsDragging(false)}
+                            aria-hidden
+                          />
+
+                          {/* ✅ 트랙 — h-[6px]로 굵게, top 조정 */}
+                          <div
+                            className="pointer-events-none absolute left-0 right-0 top-[44px] z-[1] h-[6px] rounded-full"
+                            style={{ backgroundColor: "#3b82f6" }}
                           >
-                            {/* 틱 마크들 - 2.5, 3, 3.5, 4, 4.5 위치 */}
-                            {tickValues.map((value) => (
+                            {/* ✅ 틱 — 3px 너비, 44px 높이로 키움 */}
+                            {dwellOptions.map((value) => (
                               <div
-                                key={value}
+                                key={`tick-${value}`}
                                 className="absolute rounded-full"
                                 style={{
                                   left: `${valueToPercent(value)}%`,
                                   top: "50%",
                                   transform: "translate(-50%, -50%)",
-                                  width: "2px",
-                                  height: "40px",
-                                  backgroundColor: "#2563eb"
+                                  width: "3px",
+                                  height: "44px",
+                                  backgroundColor: "#2563eb",
                                 }}
                               />
                             ))}
                           </div>
 
-                          {/* 슬라이더 핸들 (작은 흰색 원) */}
+                          {/* ✅ 썸(핸들) — 24px로 키움 */}
                           <div
-                            className="absolute rounded-full bg-white"
+                            className="pointer-events-none absolute z-[2] rounded-full bg-white"
                             style={{
-                              width: "16px",
-                              height: "16px",
+                              width: "24px",
+                              height: "24px",
                               left: `${valueToPercent(dwellTime)}%`,
-                              top: "12px",
+                              top: "38px",
                               transform: "translate(-50%, -50%)",
-                              boxShadow: "0 1px 4px rgba(0, 0, 0, 0.2)"
+                              boxShadow: "0 1px 4px rgba(0, 0, 0, 0.2)",
                             }}
                           />
 
-                          {/* 숫자 라벨 */}
-                          <div className="relative w-full" style={{ marginTop: "20px" }}>
-                            {tickValues.map((value) => (
-                              <span
-                                key={value}
-                                className="absolute text-sm font-semibold text-center"
-                                style={{
-                                  left: `${valueToPercent(value)}%`,
-                                  transform: "translateX(-50%)",
-                                  color: "#000000"
-                                }}
-                              >
+                          {/* 각 초 버튼 */}
+                          {dwellOptions.map((value) => (
+                            <button
+                              key={value}
+                              type="button"
+                              onClick={() => setDwellTime(value)}
+                              className={`absolute z-10 flex min-h-[100px] min-w-[52px] -translate-x-1/2 flex-col items-center rounded-xl px-2 pb-2 pt-1 transition-colors ${
+                                dwellTime === value
+                                  ? "bg-white/90 shadow-md ring-2 ring-blue-500"
+                                  : "bg-white/40 hover:bg-white/70"
+                              }`}
+                              style={{
+                                left: `${valueToPercent(value)}%`,
+                                top: "2px",
+                              }}
+                              aria-label={`드웰 시간 ${value}초로 설정`}
+                              aria-pressed={dwellTime === value}
+                            >
+                              <span className="min-h-[52px] w-full flex-1 rounded-md" aria-hidden />
+                              {/* ✅ 숫자도 살짝 키움 */}
+                              <span className="text-base font-bold tabular-nums text-gray-900">
                                 {value}
                               </span>
-                            ))}
-                          </div>
+                            </button>
+                          ))}
                         </div>
-
-                        {/* 오른쪽 최대값 */}
-                        <span className="text-2xl font-bold text-gray-700 w-8 text-center">5</span>
                       </div>
-                      <div className="mt-3 text-center">
+
+                      {/* ✅ 구분선 + 버튼 */}
+                      <div className="mt-4 text-center">
+                        <hr className="mb-3 border-t border-black" />
                         <button
                           className="text-sm font-medium"
                           style={{ color: "#d22916" }}
@@ -326,12 +331,10 @@ export function SettingsContent() {
                       <span className="text-gray-600">다크모드</span>
                       <button
                         onClick={() => setDarkMode(!darkMode)}
-                        className={`relative h-8 w-16 rounded-full transition-colors ${darkMode ? "bg-blue-500" : "bg-gray-300"
-                          }`}
+                        className={`relative h-8 w-16 rounded-full transition-colors ${darkMode ? "bg-blue-500" : "bg-gray-300"}`}
                       >
                         <span
-                          className={`absolute top-1 h-6 w-6 rounded-full bg-white shadow-md transition-transform ${darkMode ? "left-9" : "left-1"
-                            }`}
+                          className={`absolute top-1 h-6 w-6 rounded-full bg-white shadow-md transition-transform ${darkMode ? "left-9" : "left-1"}`}
                         />
                       </button>
                     </div>
@@ -434,6 +437,7 @@ export function SettingsContent() {
                     </div>
                   )}
                 </div>
+
               </div>
             </div>
           </>

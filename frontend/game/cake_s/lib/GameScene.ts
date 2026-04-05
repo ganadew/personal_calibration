@@ -50,6 +50,8 @@ export class GameScene {
 
   lastClientX = 0;
   lastClientY = 0;
+  /** false면 타 위 드웰·클릭 배치 비활성 (2D 배경만 고르는 단계) */
+  decoratingInteractionEnabled = true;
   private lastReportedDwell = -1;
   private lastReportCx = -9999;
   private lastReportCy = -9999;
@@ -201,6 +203,15 @@ export class GameScene {
     tartGroup.add(this.tartCream);
 
     this.scene.add(tartGroup);
+  }
+
+  setDecoratingInteractionEnabled(enabled: boolean) {
+    this.decoratingInteractionEnabled = enabled;
+    if (!enabled) {
+      this.isDwelling = false;
+      this.lastReportedDwell = -1;
+      this.onDwellProgress(0, this.lastClientX, this.lastClientY);
+    }
   }
 
   setState(newState: GameState) {
@@ -358,6 +369,7 @@ export class GameScene {
   }
 
   onClick = () => {
+    if (!this.decoratingInteractionEnabled) return;
     if (
       this.state === GameState.INGREDIENT_SELECTED ||
       this.state === GameState.CREAM_SELECTED
@@ -413,8 +425,9 @@ export class GameScene {
     }
 
     const decorating =
-      this.state === GameState.INGREDIENT_SELECTED ||
-      this.state === GameState.CREAM_SELECTED;
+      this.decoratingInteractionEnabled &&
+      (this.state === GameState.INGREDIENT_SELECTED ||
+        this.state === GameState.CREAM_SELECTED);
 
     if (this.isDwelling && this.hoverPoint && decorating) {
       const elapsed = performance.now() - this.dwellStartTime;

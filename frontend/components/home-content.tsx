@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from "react"
 import Image from "next/image"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
+import { HOME_TTS_DIRECT_INPUT_ID } from "@/components/virtual-keyboard-overlay"
 import { useProfile } from "@/contexts/profile-context"
 import { useSettings } from "@/contexts/settings-context"
 
@@ -12,6 +13,62 @@ interface TTSCard {
   text: string
   isDeleted: boolean
   bgColor: string
+}
+
+/**
+ * 직접 입력란: SSR 첫 HTML과 클라이언트 hydration 시 `<input defaultValue>` 불일치를 피하기 위해
+ * 마운트 전에는 정적 div만 렌더하고, 클라이언트에서만 실제 input을 붙인다.
+ */
+function HomeDirectTtsInput({ committedText }: { committedText: string }) {
+  const [mounted, setMounted] = useState(false)
+  useEffect(() => {
+    setMounted(true)
+  }, [])
+
+  const isPlaceholder = committedText === "직접 입력"
+  const defaultVal = isPlaceholder ? "" : committedText
+
+  const sharedClass =
+    "w-full min-h-[5.5rem] rounded-lg border-0 bg-transparent px-4 py-6 text-center text-2xl font-bold text-gray-700 outline-none focus:ring-2 focus:ring-blue-400/40"
+  const fontStyle = { fontFamily: "'MemomentKkukkukk', sans-serif" } as const
+
+  if (!mounted) {
+    return (
+      <div
+        className={`${sharedClass} flex items-center justify-center`}
+        style={fontStyle}
+        suppressHydrationWarning
+        {...(!isPlaceholder ? { "data-tts-utterance": committedText } : {})}
+      >
+        <span className={isPlaceholder ? "text-gray-400" : undefined}>
+          {isPlaceholder ? "직접 입력" : committedText}
+        </span>
+      </div>
+    )
+  }
+
+  return (
+    <input
+      key={committedText}
+      id={HOME_TTS_DIRECT_INPUT_ID}
+      type="text"
+      defaultValue={defaultVal}
+      placeholder="직접 입력"
+      className={sharedClass}
+      style={fontStyle}
+      autoComplete="off"
+      spellCheck={false}
+      {...(!isPlaceholder ? { "data-tts-utterance": committedText } : {})}
+      onClick={(e) => e.stopPropagation()}
+      onFocus={(e) => {
+        e.stopPropagation()
+        e.currentTarget.focus()
+        window.dispatchEvent(
+          new CustomEvent("focus2:openKeyboard", { detail: { element: e.currentTarget } }),
+        )
+      }}
+    />
+  )
 }
 
 export default function HomeContent() {
@@ -112,17 +169,50 @@ export default function HomeContent() {
 
   // TTS 카드 클릭 핸들러 (직접 입력 제외)
   const handleCardClick = (card: TTSCard) => {
-    // 직접 입력 카드는 TTS 실행하지 않음 (가상 키보드용)
-    if (card.text === "직접 입력") {
+    if (card.id === 6) {
+      const el = document.getElementById(HOME_TTS_DIRECT_INPUT_ID) as HTMLInputElement | null
+      el?.focus()
+      window.dispatchEvent(
+        new CustomEvent("focus2:openKeyboard", { detail: { element: el ?? undefined } }),
+      )
       return
     }
-    // TTS 실행
     speakText(card.text)
   }
+
+  // 아이트래킹 드웰 완료 시 프로그래매틱 click() 대신 직접 재생 (브라우저 TTS 정책·이벤트 전달 이슈 회피)
+  useEffect(() => {
+    const onTtsDwell = (e: Event) => {
+      const t = (e as CustomEvent<{ text: string }>).detail?.text?.trim()
+      if (!t || t === "직접 입력") return
+      speakText(t)
+    }
+    window.addEventListener("focus2:ttsDwell", onTtsDwell)
+    return () => window.removeEventListener("focus2:ttsDwell", onTtsDwell)
+  }, [speakText])
+
+  // 가상키보드 완료 시 직접 입력 카드 문구를 카드 상태에 반영
+  useEffect(() => {
+    const onCommit = (e: Event) => {
+      const v = (e as CustomEvent<{ value?: string }>).detail?.value ?? ""
+      setTtsCards((cards) =>
+        cards.map((c) => (c.id === 6 ? { ...c, text: v.trim() || "직접 입력" } : c)),
+      )
+    }
+    window.addEventListener("focus2:directInputCommit", onCommit)
+    return () => window.removeEventListener("focus2:directInputCommit", onCommit)
+  }, [])
 
   const handleLogout = () => {
     router.push("/")
   }
+
+  /** 수정 중이면 편집 카드를 맨 왼쪽 위(첫 칸)로 이동해 표시 */
+  const TTS_GRID_ORDER = [1, 2, 3, 4, 5, 6] as const
+  const displayCardIds =
+    editingCard === null
+      ? [...TTS_GRID_ORDER]
+      : [editingCard, ...TTS_GRID_ORDER.filter((id) => id !== editingCard)]
 
   return (
     <div className={`flex min-h-screen ${darkMode ? 'bg-gray-900' : 'bg-white'}`}>
@@ -318,7 +408,10 @@ export default function HomeContent() {
         {/* TTS 보드 */}
         <div className="p-6 h-[calc(100vh-80px)] flex items-center justify-center">
           <div className="grid grid-cols-2 gap-x-6 gap-y-5 w-full max-w-4xl">
-            {ttsCards.map((card) => (
+            {displayCardIds.map((cardId) => {
+              const card = ttsCards.find((c) => c.id === cardId)
+              if (!card) return null
+              return (
               <div key={card.id} className="relative">
                 {card.isDeleted ? (
                   // 삭제된 카드 - 검은 점선 테두리
@@ -396,23 +489,31 @@ export default function HomeContent() {
                         style={{ backgroundColor: "#8F877D" }}
                       />
                       {/* 텍��트 영역 */}
-                      <div className="py-4 px-4 text-center bg-white">
+                      <div className="text-center bg-white">
                         {editingCard === card.id ? (
                           <input
+                            id={`home-tts-edit-${card.id}`}
                             type="text"
                             value={editText}
                             onChange={(e) => setEditText(e.target.value)}
-                            onBlur={() => handleEditComplete(card.id)}
+                            onBlur={(e) => {
+                              const vk = document.querySelector("[data-vk-root]")
+                              if (e.relatedTarget instanceof Node && vk?.contains(e.relatedTarget)) return
+                              handleEditComplete(card.id)
+                            }}
                             onKeyDown={(e) => e.key === "Enter" && handleEditComplete(card.id)}
                             autoFocus
-                            className="w-full text-center text-2xl font-bold text-gray-700 outline-none border-b-2 border-blue-500"
+                            className="w-full px-4 py-6 text-center text-2xl font-bold text-gray-700 outline-none border-b-2 border-blue-500"
                             style={{ fontFamily: "'MemomentKkukkukk', sans-serif" }}
                           />
+                        ) : card.id === 6 ? (
+                          <HomeDirectTtsInput committedText={card.text} />
                         ) : (
                           <button
                             type="button"
-                            className="w-full min-h-[3.25rem] rounded-lg border-0 bg-transparent px-2 text-center text-2xl font-bold text-gray-700 cursor-pointer"
+                            className="w-full min-h-[5.5rem] rounded-lg border-0 bg-transparent px-4 py-6 text-center text-2xl font-bold text-gray-700 cursor-pointer"
                             style={{ fontFamily: "'MemomentKkukkukk', sans-serif" }}
+                            data-tts-utterance={card.text === "직접 입력" ? undefined : card.text}
                             onClick={(e) => {
                               e.stopPropagation()
                               handleCardClick(card)
@@ -426,7 +527,8 @@ export default function HomeContent() {
                   </div>
                 )}
               </div>
-            ))}
+            )
+            })}
           </div>
         </div>
 
