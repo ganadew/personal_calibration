@@ -3,6 +3,7 @@ import base64
 import csv
 import cv2
 import os
+import sys
 
 from dotenv import load_dotenv
 load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
@@ -16,6 +17,7 @@ import numpy as np
 import mediapipe as mp
 import websockets
 import pymysql
+from sklearn.linear_model import Ridge
 
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
@@ -73,6 +75,48 @@ _latest_env = {
     "lighting_level": 0.0, "lighting_std": 0.0,
 }
 
+# Global model + personal calibration state
+_GLOBAL_MODEL_PATH = os.path.join(os.path.dirname(__file__), "global_model.json")
+if not os.path.isfile(_GLOBAL_MODEL_PATH):
+    print(f"❌ global model 파일이 없습니다: {_GLOBAL_MODEL_PATH}")
+    sys.exit(1)
+
+try:
+    with open(_GLOBAL_MODEL_PATH, "r", encoding="utf-8") as _f:
+        _global_model_json = json.load(_f)
+except Exception as _e:
+    print(f"❌ global model 로드 실패: {_e}")
+    sys.exit(1)
+
+_scaler_mean = np.array(_global_model_json.get("scaler_mean", []), dtype=float)
+_scaler_scale = np.array(_global_model_json.get("scaler_scale", []), dtype=float)
+_weights_x = np.array(_global_model_json.get("target_x_weights", []), dtype=float)
+_weights_y = np.array(_global_model_json.get("target_y_weights", []), dtype=float)
+_intercept_x = float(_global_model_json.get("target_x_intercept", 0.0))
+_intercept_y = float(_global_model_json.get("target_y_intercept", 0.0))
+
+if len(_scaler_mean) != 7 or len(_scaler_scale) != 7 or len(_weights_x) != 7 or len(_weights_y) != 7:
+    print("❌ global model 형식 오류: scaler/weight 길이는 7이어야 합니다.")
+    sys.exit(1)
+
+_safe_scaler_scale = np.where(np.abs(_scaler_scale) < 1e-12, 1.0, _scaler_scale)
+
+_calib_global_preds = []
+_calib_targets = []
+_personal_model = None
+_latest_gaze = {"x": 0.0, "y": 0.0}
+
+def _global_predict(gaze_x, gaze_y, head_yaw, head_pitch, head_roll, lighting_level, lighting_std):
+    raw = np.array([
+        float(gaze_x), float(gaze_y),
+        float(head_yaw), float(head_pitch), float(head_roll),
+        float(lighting_level), float(lighting_std),
+    ], dtype=float)
+    scaled = (raw - _scaler_mean) / _safe_scaler_scale
+    pred_x = float(np.dot(scaled, _weights_x) + _intercept_x)
+    pred_y = float(np.dot(scaled, _weights_y) + _intercept_y)
+    return pred_x, pred_y
+
 def _compute_lighting(rgb, face_bbox, frame_w, frame_h):
     """얼굴 영역 밝기 평균(level)과 표준편차(std) 계산."""
     x_min, y_min, x_max, y_max = face_bbox
@@ -101,6 +145,7 @@ def start_ws_server_in_background(calibrator):
         await asyncio.gather(*[ws.send(payload) for ws in list(WS_CLIENTS)], return_exceptions=True)
 
     async def _ws_handler(websocket):
+        global tracking_paused, _personal_model, _calib_global_preds, _calib_targets
         WS_CLIENTS.add(websocket)
         try:
             async for raw in websocket:
@@ -127,9 +172,53 @@ def start_ws_server_in_background(calibrator):
                                 # DB 저장은 Next.js API /api/calibration-samples에서 처리 (공통 DB 연결)
                             _SAVE_EXECUTOR.submit(_do_save)
                     elif msg.get("type") == "tracking_pause":
-                        global tracking_paused
                         with _tracking_pause_lock:
                             tracking_paused = bool(msg.get("paused", True))
+                    elif msg.get("type") == "personal_calib_point":
+                        tx = float(msg.get("targetX", 0.0))
+                        ty = float(msg.get("targetY", 0.0))
+                        gx_raw = float(_latest_gaze.get("x", 0.0))
+                        gy_raw = float(_latest_gaze.get("y", 0.0))
+                        hy = float(_latest_env.get("head_yaw", 0.0))
+                        hp = float(_latest_env.get("head_pitch", 0.0))
+                        hr = float(_latest_env.get("head_roll", 0.0))
+                        ll = float(_latest_env.get("lighting_level", 0.0))
+                        ls = float(_latest_env.get("lighting_std", 0.0))
+
+                        gpx, gpy = _global_predict(gx_raw, gy_raw, hy, hp, hr, ll, ls)
+                        _calib_global_preds.append([float(gpx), float(gpy)])
+                        _calib_targets.append([float(tx), float(ty)])
+
+                        await _broadcast_json_async({
+                            "type": "personal_calib_progress",
+                            "collected": len(_calib_global_preds),
+                        })
+
+                        if len(_calib_global_preds) >= 5:
+                            X = np.array(_calib_global_preds, dtype=float)
+                            Y = np.array(_calib_targets, dtype=float)
+                            model = Ridge(alpha=0.1)
+                            model.fit(X, Y)
+                            _personal_model = model
+
+                            pred = model.predict(X)
+                            errs = np.sqrt(np.sum((pred - Y) ** 2, axis=1))
+                            mean_err = float(np.mean(errs)) if errs.size > 0 else 0.0
+                            max_err = float(np.max(errs)) if errs.size > 0 else 0.0
+
+                            _calib_global_preds = []
+                            _calib_targets = []
+
+                            await _broadcast_json_async({
+                                "type": "personal_calib_complete",
+                                "mean_error": mean_err,
+                                "max_error": max_err,
+                            })
+                    elif msg.get("type") == "personal_calib_reset":
+                        _calib_global_preds = []
+                        _calib_targets = []
+                        _personal_model = None
+                        await _broadcast_json_async({"type": "personal_calib_reset_ok"})
                 except: pass
         finally:
             WS_CLIENTS.discard(websocket)
@@ -349,6 +438,23 @@ def main():
             if pupil_xy:
                 px, py = normalize_to_face_relative(pupil_xy[0], pupil_xy[1], face_bbox)
 
+                def _predict_final_gaze(raw_px, raw_py):
+                    global _personal_model
+                    _latest_gaze["x"] = float(raw_px)
+                    _latest_gaze["y"] = float(raw_py)
+                    hy = float(_latest_env.get("head_yaw", 0.0))
+                    hp = float(_latest_env.get("head_pitch", 0.0))
+                    hr = float(_latest_env.get("head_roll", 0.0))
+                    ll = float(_latest_env.get("lighting_level", 0.0))
+                    ls = float(_latest_env.get("lighting_std", 0.0))
+                    gx, gy = _global_predict(float(raw_px), float(raw_py), hy, hp, hr, ll, ls)
+                    if _personal_model is not None:
+                        result = _personal_model.predict([[float(gx), float(gy)]])[0]
+                        final_x, final_y = float(result[0]), float(result[1])
+                    else:
+                        final_x, final_y = float(gx), float(gy)
+                    return final_x, final_y
+
                 if gaze_calibrator.is_collecting:
                     res_c = gaze_calibrator.add_gaze_sample(px, py)
                     if res_c == "next":
@@ -359,7 +465,11 @@ def main():
                         if CALIBRATION_CSV_PATH: gaze_calibrator.save_calibration_csv(CALIBRATION_CSV_PATH)
                         _broadcast_json({"type": "calibration_complete"})
                     # 캘리브레이션 중에도 시선 좌표 전송 (프론트에서 점 이동 확인용)
-                    ox, oy = gaze_smoother.update(max(0, min(1, px)), max(0, min(1, py)))
+                    final_x, final_y = _predict_final_gaze(px, py)
+                    ox, oy = gaze_smoother.update(
+                        max(0.0, min(1.0, float(final_x))),
+                        max(0.0, min(1.0, float(final_y))),
+                    )
                     _broadcast_json({
                         "type": "gaze",
                         "x": float(ox),
@@ -369,30 +479,26 @@ def main():
                         "head_roll": float(_latest_env.get("head_roll", 0.0)),
                     })
                 elif gaze_calibrator.has_valid_model():
-                    s_xy = apply_gaze_mapping(gaze_calibrator, px, py)
-                    if s_xy:
-                        ox, oy = gaze_smoother.update(s_xy[0], s_xy[1])
-                        _broadcast_json({
-                            "type": "gaze",
-                            "x": float(max(0, min(1, ox))),
-                            "y": float(max(0, min(1, oy))),
-                            "head_yaw": float(_latest_env.get("head_yaw", 0.0)),
-                            "head_pitch": float(_latest_env.get("head_pitch", 0.0)),
-                            "head_roll": float(_latest_env.get("head_roll", 0.0)),
-                        })
-                    else:
-                        ox, oy = gaze_smoother.update(max(0, min(1, px)), max(0, min(1, py)))
-                        _broadcast_json({
-                            "type": "gaze",
-                            "x": float(ox),
-                            "y": float(oy),
-                            "head_yaw": float(_latest_env.get("head_yaw", 0.0)),
-                            "head_pitch": float(_latest_env.get("head_pitch", 0.0)),
-                            "head_roll": float(_latest_env.get("head_roll", 0.0)),
-                        })
+                    final_x, final_y = _predict_final_gaze(px, py)
+                    ox, oy = gaze_smoother.update(
+                        max(0.0, min(1.0, float(final_x))),
+                        max(0.0, min(1.0, float(final_y))),
+                    )
+                    _broadcast_json({
+                        "type": "gaze",
+                        "x": float(max(0, min(1, ox))),
+                        "y": float(max(0, min(1, oy))),
+                        "head_yaw": float(_latest_env.get("head_yaw", 0.0)),
+                        "head_pitch": float(_latest_env.get("head_pitch", 0.0)),
+                        "head_roll": float(_latest_env.get("head_roll", 0.0)),
+                    })
                 else:
                     # 캘리브레이션 없을 때 fallback: 얼굴 기준 좌표 전송 (대략적, 스무딩 적용)
-                    ox, oy = gaze_smoother.update(max(0, min(1, px)), max(0, min(1, py)))
+                    final_x, final_y = _predict_final_gaze(px, py)
+                    ox, oy = gaze_smoother.update(
+                        max(0.0, min(1.0, float(final_x))),
+                        max(0.0, min(1.0, float(final_y))),
+                    )
                     _broadcast_json({
                         "type": "gaze",
                         "x": float(ox),
