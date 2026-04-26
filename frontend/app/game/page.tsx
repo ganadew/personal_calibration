@@ -214,6 +214,7 @@ function GameFlow() {
 
       const nextGame = data.game as string | undefined
       if (!nextGame) return
+      if (nextGame !== currentStep.name) return
 
       if (currentStep.name === "diary_y") {
         router.push("/home")

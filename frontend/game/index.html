@@ -90,16 +90,7 @@
       const sequence = [
         { type: "video", name: "wake_up.mov", src: "./wake_up.mp4" },
         { type: "game", name: "tennis_h", src: "http://localhost:3001" },
-        { type: "video", name: "after_tennis.mp4", src: "./after_tennis.mp4" },
-        {
-          type: "transition",
-          name: "tennis_to_cake",
-          bg: "./assets/tennis_to_cake.png",
-          button: "./assets/t_to_cake.png",
-          videoAfterClick: "./lets_baking.mp4"
-        },
         { type: "game", name: "cake_s", src: "http://localhost:3002" },
-        { type: "video", name: "lets_diary.mp4", src: "./lets_diary.mp4" },
         { type: "game", name: "diary_y", src: "http://localhost:3003" }
       ];
 
@@ -341,7 +332,8 @@
       window.addEventListener("message", (event) => {
         if (event?.data?.type === "GAME_NEXT") {
           const current = sequence[index];
-          if (current && current.type === "game") {
+          const sourceGame = event?.data?.game;
+          if (current && current.type === "game" && sourceGame === current.name) {
             goNext();
           }
         }
