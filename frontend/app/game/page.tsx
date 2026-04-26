@@ -191,16 +191,7 @@ function GameFlow() {
     return [
       { type: "video", name: "wake_up", src: "/game-flow/wake_up.mp4" },
       { type: "game", name: "tennis_h", src: tennisSrc },
-      { type: "video", name: "after_tennis", src: "/game-flow/after_tennis.mp4" },
-      {
-        type: "transition",
-        name: "to_baking",
-        bgSrc: "/game-flow/assets/tennis_to_cake.png",
-        buttonSrc: "/game-flow/assets/t_to_cake.png",
-      },
-      { type: "video", name: "lets_baking", src: "/game-flow/lets_baking.mp4" },
       { type: "game", name: "cake_s", src: cakeSrc },
-      { type: "video", name: "lets_diary", src: "/game-flow/lets_diary.mp4" },
       { type: "game", name: "diary_y", src: diarySrc },
     ]
   }, [])
