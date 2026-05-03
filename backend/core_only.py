@@ -31,6 +31,7 @@ from gaze_pipeline import (
     apply_gaze_mapping,
     GazeSmoother,
     CALIBRATION_POINTS_NORM,
+    GlobalGazeModel,  # ✅ 글로벌 모델 추가
 )
 
 # ---------------------------
@@ -252,6 +253,7 @@ def main():
     calibrator = GazeCalibrator(mapping_method="regression")
     gaze_calibrator = calibrator
     gaze_smoother = GazeSmoother()
+    global_model = GlobalGazeModel("global_model.json")  # ✅ 글로벌 모델 초기화
     start_ws_server_in_background(calibrator)
 
     # macOS: CAP_AVFOUNDATION으로 맥북 내장 카메라 우선 선택
@@ -350,6 +352,7 @@ def main():
                 px, py = normalize_to_face_relative(pupil_xy[0], pupil_xy[1], face_bbox)
 
                 if gaze_calibrator.is_collecting:
+                    # 캘리브레이션 수집 중
                     res_c = gaze_calibrator.add_gaze_sample(px, py)
                     if res_c == "next":
                         ni = gaze_calibrator.current_index
@@ -368,30 +371,38 @@ def main():
                         "head_pitch": float(_latest_env.get("head_pitch", 0.0)),
                         "head_roll": float(_latest_env.get("head_roll", 0.0)),
                     })
+
                 elif gaze_calibrator.has_valid_model():
+                    # ✅ 5점 캘리브레이션 완료 → 1차 예측
                     s_xy = apply_gaze_mapping(gaze_calibrator, px, py)
                     if s_xy:
-                        ox, oy = gaze_smoother.update(s_xy[0], s_xy[1])
-                        _broadcast_json({
-                            "type": "gaze",
-                            "x": float(max(0, min(1, ox))),
-                            "y": float(max(0, min(1, oy))),
-                            "head_yaw": float(_latest_env.get("head_yaw", 0.0)),
-                            "head_pitch": float(_latest_env.get("head_pitch", 0.0)),
-                            "head_roll": float(_latest_env.get("head_roll", 0.0)),
-                        })
+                        if global_model.loaded:
+                            # ✅ 글로벌 모델로 2차 보정
+                            refined = global_model.predict(
+                                s_xy[0], s_xy[1],
+                                head_yaw=_latest_env["head_yaw"],
+                                head_pitch=_latest_env["head_pitch"],
+                                head_roll=_latest_env["head_roll"],
+                                lighting_level=_latest_env["lighting_level"],
+                                lighting_std=_latest_env["lighting_std"]
+                            )
+                            ox, oy = gaze_smoother.update(refined[0], refined[1])
+                        else:
+                            # 글로벌 모델 없으면 1차 결과 그대로 사용
+                            ox, oy = gaze_smoother.update(s_xy[0], s_xy[1])
                     else:
                         ox, oy = gaze_smoother.update(max(0, min(1, px)), max(0, min(1, py)))
-                        _broadcast_json({
-                            "type": "gaze",
-                            "x": float(ox),
-                            "y": float(oy),
-                            "head_yaw": float(_latest_env.get("head_yaw", 0.0)),
-                            "head_pitch": float(_latest_env.get("head_pitch", 0.0)),
-                            "head_roll": float(_latest_env.get("head_roll", 0.0)),
-                        })
+                    _broadcast_json({
+                        "type": "gaze",
+                        "x": float(ox),
+                        "y": float(oy),
+                        "head_yaw": float(_latest_env.get("head_yaw", 0.0)),
+                        "head_pitch": float(_latest_env.get("head_pitch", 0.0)),
+                        "head_roll": float(_latest_env.get("head_roll", 0.0)),
+                    })
+
                 else:
-                    # 캘리브레이션 없을 때 fallback: 얼굴 기준 좌표 전송 (대략적, 스무딩 적용)
+                    # 캘리브레이션 없을 때 fallback: 얼굴 기준 좌표 전송
                     ox, oy = gaze_smoother.update(max(0, min(1, px)), max(0, min(1, py)))
                     _broadcast_json({
                         "type": "gaze",

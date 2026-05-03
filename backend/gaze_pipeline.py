@@ -12,6 +12,7 @@ import os
 import csv
 import numpy as np
 import cv2
+import json
 
 # ---------------------------------------------------------------------------
 # 동작 모드: calibration_mode(보정 수집) vs tracking_mode(시선 추적)
@@ -414,3 +415,38 @@ class GazeSmoother:
 
     def reset(self):
         self.x = self.y = None
+
+class GlobalGazeModel:
+    """JSON으로 저장된 Ridge 글로벌 모델 로더"""
+
+    def __init__(self, json_path="global_model.json"):
+        self.loaded = False
+        self._load(json_path)
+
+    def _load(self, path):
+        try:
+            with open(path, "r") as f:
+                d = json.load(f)
+            self.scaler_mean  = np.array(d["scaler_mean"])
+            self.scaler_scale = np.array(d["scaler_scale"])
+            self.weights_x    = np.array(d["target_x_weights"])
+            self.weights_y    = np.array(d["target_y_weights"])
+            self.intercept_x  = d["target_x_intercept"]
+            self.intercept_y  = d["target_y_intercept"]
+            self.loaded = True
+            print("✅ 글로벌 모델 로드됨")
+        except Exception as e:
+            print(f"⚠️ 글로벌 모델 로드 실패: {e}")
+
+    def predict(self, gaze_x, gaze_y, head_yaw=0, head_pitch=0,
+                head_roll=0, lighting_level=0, lighting_std=0):
+        if not self.loaded:
+            return None
+        features = np.array([
+            gaze_x, gaze_y, head_yaw, head_pitch,
+            head_roll, lighting_level, lighting_std
+        ])
+        scaled = (features - self.scaler_mean) / self.scaler_scale
+        tx = float(np.dot(scaled, self.weights_x) + self.intercept_x)
+        ty = float(np.dot(scaled, self.weights_y) + self.intercept_y)
+        return (tx, ty)
