@@ -1,0 +1,5 @@
+{
+  "name": "3D Tennis Eye Tracking System",
+  "description": "A 3D tennis game designed for eye tracking and correction.",
+  "requestFramePermissions": []
+}
