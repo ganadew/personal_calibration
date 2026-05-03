@@ -1,0 +1,5 @@
+{
+  "name": "시선으로 떠나는 나만의 하루",
+  "description": "A daily routine app using eye-tracking calibration UI",
+  "requestFramePermissions": []
+}
