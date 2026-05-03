@@ -279,6 +279,15 @@ function GazeCursorOverlay({ position }: { position: NormalizedGaze | null }) {
       const xPx = Math.round(x)
       const yPx = Math.round(y)
       const el = document.elementFromPoint(xPx, yPx)
+      if (el instanceof Element && el.closest("[data-eye-mouse-ui]")) {
+        hoveredTargetRef.current = null
+        hoverStartMsRef.current = null
+        lastClickedTargetRef.current = null
+        setDwellOverlay((p) => ({ ...p, visible: false }))
+        setDwellProgress(0)
+        rafRef.current = window.requestAnimationFrame(tick)
+        return
+      }
       const target = findTtsTargetFromPoint(xPx, yPx) ?? findClickableTarget(el)
 
       if (!target) {

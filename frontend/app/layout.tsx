@@ -4,6 +4,7 @@ import { GazeRootProvider } from '@/components/gaze-root-provider'
 import { ProfileProvider } from '@/contexts/profile-context'
 import { SettingsProvider } from '@/contexts/settings-context'
 import { VirtualKeyboardOverlay } from '@/components/virtual-keyboard-overlay'
+import EyeMouseUI from '@/components/eye-mouse/eye-mouse-ui'
 import './globals.css'
 
 export const metadata: Metadata = {
@@ -50,6 +51,7 @@ export default function RootLayout({
             <GazeRootProvider>
               {children}
               <VirtualKeyboardOverlay />
+              <EyeMouseUI />
             </GazeRootProvider>
           </ProfileProvider>
         </SettingsProvider>

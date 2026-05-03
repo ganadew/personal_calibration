@@ -32,4 +32,8 @@ contextBridge.exposeInMainWorld("desktop", {
     latestGaze = point;
     startFlushInterval();
   },
+  toggleFullscreen: () => ipcRenderer.invoke("toggle-fullscreen"),
+  rightClick: (coords) => ipcRenderer.invoke("right-click", coords),
+  leftClick: (coords) => ipcRenderer.invoke("left-click", coords),
+  doubleClick: (coords) => ipcRenderer.invoke("double-click", coords),
 });
