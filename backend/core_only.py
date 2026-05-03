@@ -31,35 +31,35 @@ from gaze_pipeline import (
     apply_gaze_mapping,
     GazeSmoother,
     CALIBRATION_POINTS_NORM,
-    GlobalGazeModel,  # ✅ 글로벌 모델 추가
+    GlobalGazeModel,
+    AffineFineTuner,
 )
 
 # ---------------------------
 # 설정값
 # ---------------------------
-# macOS: 맥북 내장 카메라 우선 (인덱스 1), iPhone 연속성 카메라(0) 대신
 CAM_INDEX = 0 if platform.system() == "Darwin" else 0
 BLINK_TH = 0.20
 BLINK_COOLDOWN_SEC = 0.35
-WEBCAM_STREAM_FPS = 12  # 웹캠 프론트 전송 FPS (대역폭 절약)
-WEBCAM_STREAM_SIZE = (320, 240)  # 전송 해상도
+WEBCAM_STREAM_FPS = 12
+WEBCAM_STREAM_SIZE = (320, 240)
 
 WS_CLIENTS = set()
-WS_LOOP = None  # WebSocket 서버 스레드의 이벤트 루프 (다른 스레드에서 브로드캐스트용)
-WS_HOST = "0.0.0.0"  # 모든 인터페이스에서 수신 (localhost, 172.x 등)
+WS_LOOP = None
+WS_HOST = "0.0.0.0"
 WS_PORT = 8765
 
-# 프론트 /game 의 무거운 mp4 재생 구간 등에서 True → 얼굴/시선 추적·전송 생략 (CPU 여유)
 _tracking_pause_lock = threading.Lock()
 tracking_paused = False
 
 gaze_calibrator = None
 gaze_smoother = None
+affine_tuner = None    # ✅ 전역 선언
+global_model = None    # ✅ 전역 선언
 CALIBRATION_CSV_PATH = "calibration_data.csv"
-_SAVE_EXECUTOR = ThreadPoolExecutor(max_workers=2)  # DB/CSV 저장을 별도 스레드에서 실행
-FOLLOW_TARGET_CSV_PATH = "calibration_samples.csv"  # target, gaze, head, lighting, screen 저장
+_SAVE_EXECUTOR = ThreadPoolExecutor(max_workers=2)
+FOLLOW_TARGET_CSV_PATH = "calibration_samples.csv"
 
-# DB 설정 (공통 DB)
 DB_CONFIG = {
     "host": os.environ.get("DB_HOST", "ganadew.cvy4keuayqxj.ap-southeast-2.rds.amazonaws.com"),
     "port": int(os.environ.get("DB_PORT", "3306")),
@@ -68,14 +68,12 @@ DB_CONFIG = {
     "password": os.environ.get("DB_PASSWORD", "hysdew333"),
 }
 
-# 메인 루프에서 매 프레임 갱신 → WebSocket 핸들러에서 샘플 저장 시 참조
 _latest_env = {
     "head_yaw": 0.0, "head_pitch": 0.0, "head_roll": 0.0,
     "lighting_level": 0.0, "lighting_std": 0.0,
 }
 
 def _compute_lighting(rgb, face_bbox, frame_w, frame_h):
-    """얼굴 영역 밝기 평균(level)과 표준편차(std) 계산."""
     x_min, y_min, x_max, y_max = face_bbox
     x1 = int(max(0, x_min * frame_w))
     y1 = int(max(0, y_min * frame_h))
@@ -122,15 +120,53 @@ def start_ws_server_in_background(calibrator):
                             sh = int(msg.get("screenHeight", 0)) or 1080
                             source = msg.get("source", "unknown")
                             user_id = msg.get("userId")
-                            # DB/CSV 저장을 별도 스레드에서 실행 → WebSocket 이벤트 루프 블로킹 방지
                             def _do_save():
                                 _save_calibration_samples(samples, source, sw, sh)
-                                # DB 저장은 Next.js API /api/calibration-samples에서 처리 (공통 DB 연결)
                             _SAVE_EXECUTOR.submit(_do_save)
                     elif msg.get("type") == "tracking_pause":
                         global tracking_paused
                         with _tracking_pause_lock:
                             tracking_paused = bool(msg.get("paused", True))
+
+                    # ✅ 프로필 페이지 키보드 응시 데이터 수집
+                    elif msg.get("type") == "profile_gaze_sample":
+                        gaze_x = float(msg.get("gaze_x", 0))
+                        gaze_y = float(msg.get("gaze_y", 0))
+                        target_x = float(msg.get("target_x", 0))
+                        target_y = float(msg.get("target_y", 0))
+                        if global_model and global_model.loaded:
+                            refined = global_model.predict(
+                                gaze_x, gaze_y,
+                                head_yaw=_latest_env["head_yaw"],
+                                head_pitch=_latest_env["head_pitch"],
+                                head_roll=_latest_env["head_roll"],
+                                lighting_level=_latest_env["lighting_level"],
+                                lighting_std=_latest_env["lighting_std"]
+                            )
+                            if refined and affine_tuner:
+                                affine_tuner.add_sample(refined[0], refined[1], target_x, target_y)
+
+                    # ✅ 게임 캘리브레이션 샘플 수집
+                    elif msg.get("type") == "game_calibration_sample":
+                        pred_x = float(msg.get("pred_x", 0))
+                        pred_y = float(msg.get("pred_y", 0))
+                        target_x = float(msg.get("target_x", 0))
+                        target_y = float(msg.get("target_y", 0))
+                        if affine_tuner:
+                            affine_tuner.add_sample(pred_x, pred_y, target_x, target_y)
+
+                    # ✅ 게임 3개 완료 → Affine 학습
+                    elif msg.get("type") == "game_calibration_complete":
+                        if affine_tuner:
+                            affine_tuner.fit()
+                        await _broadcast_json_async({"type": "finetune_complete"})
+
+                    # ✅ 재캘리브레이션 → Affine만 리셋 (글로벌 모델 유지)
+                    elif msg.get("type") == "recalibrate":
+                        if affine_tuner:
+                            affine_tuner.reset()
+                        await _broadcast_json_async({"type": "recalibrate_ready"})
+
                 except: pass
         finally:
             WS_CLIENTS.discard(websocket)
@@ -140,7 +176,7 @@ def start_ws_server_in_background(calibrator):
         async def _start_server():
             async with websockets.serve(_ws_handler, WS_HOST, WS_PORT) as server:
                 print(f"WebSocket 서버 시작: ws://{WS_HOST}:{WS_PORT}")
-                await asyncio.Future()  # 영원히 대기
+                await asyncio.Future()
 
         loop = asyncio.new_event_loop()
         WS_LOOP = loop
@@ -150,7 +186,6 @@ def start_ws_server_in_background(calibrator):
     threading.Thread(target=_run, daemon=True).start()
 
 def _save_calibration_samples(samples, source="unknown", screen_width=1920, screen_height=1080):
-    """캘리브레이션 샘플 저장: target, gaze, head_pose, lighting, screen."""
     if not samples:
         return
     env = _latest_env
@@ -181,7 +216,6 @@ def _save_calibration_samples(samples, source="unknown", screen_width=1920, scre
         print(f"⚠️ calibration 저장 실패: {e}")
 
 def _save_calibration_to_db(samples, screen_width, screen_height, user_id):
-    """캘리브레이션 샘플을 DB calibration, calibration_points 테이블에 저장. users 화면 크기도 업데이트."""
     if not samples:
         return
     env = _latest_env
@@ -189,7 +223,6 @@ def _save_calibration_to_db(samples, screen_width, screen_height, user_id):
         conn = pymysql.connect(**DB_CONFIG)
         try:
             with conn.cursor() as cur:
-                # 풀스크린 크기(캘리브레이션 시점)를 users 테이블에 반영
                 cur.execute(
                     "UPDATE users SET screen_width = %s, screen_height = %s WHERE ID = %s",
                     (screen_width, screen_height, user_id),
@@ -228,35 +261,34 @@ def _broadcast_json(obj):
     payload = json.dumps(obj)
     async def _send():
         await asyncio.gather(*[ws.send(payload) for ws in list(WS_CLIENTS)], return_exceptions=True)
-    # 메인 스레드(cv2)에서 호출되므로, WebSocket 서버 루프에 전송 작업 예약
     asyncio.run_coroutine_threadsafe(_send(), WS_LOOP)
 
 # ---------------------------
 # 눈 관련 계산 (EAR) 및 랜드마크
 # ---------------------------
-LEFT_EYE_PTS = [33, 133, 159, 145] # outer, inner, top, bottom
+LEFT_EYE_PTS = [33, 133, 159, 145]
 RIGHT_EYE_PTS = [362, 263, 386, 374]
 
 def dist(a, b): return np.linalg.norm(np.array(a) - np.array(b))
 
 def eye_ratio(landmarks, eye_indices, w, h):
     def pt(idx): return (landmarks[idx].x * w, landmarks[idx].y * h)
-    v = dist(pt(eye_indices[2]), pt(eye_indices[3])) # top to bottom
-    hor = dist(pt(eye_indices[0]), pt(eye_indices[1])) # outer to inner
+    v = dist(pt(eye_indices[2]), pt(eye_indices[3]))
+    hor = dist(pt(eye_indices[0]), pt(eye_indices[1]))
     return v / (hor + 1e-6)
 
 # ---------------------------
 # 메인 루프
 # ---------------------------
 def main():
-    global gaze_calibrator, gaze_smoother
+    global gaze_calibrator, gaze_smoother, global_model, affine_tuner  # ✅ global 선언
     calibrator = GazeCalibrator(mapping_method="regression")
     gaze_calibrator = calibrator
     gaze_smoother = GazeSmoother()
-    global_model = GlobalGazeModel("global_model.json")  # ✅ 글로벌 모델 초기화
+    global_model = GlobalGazeModel("global_model.json")  # ✅ 전역 변수에 할당
+    affine_tuner = AffineFineTuner()                      # ✅ 전역 변수에 할당, 이름 통일
     start_ws_server_in_background(calibrator)
 
-    # macOS: CAP_AVFOUNDATION으로 맥북 내장 카메라 우선 선택
     cap_backend = cv2.CAP_AVFOUNDATION if platform.system() == "Darwin" else cv2.CAP_ANY
     cap = None
     cam_indices = [CAM_INDEX] + [i for i in [0, 1] if i != CAM_INDEX]
@@ -269,7 +301,7 @@ def main():
                 break
             cap.release()
             cap = None
-    
+
     if not cap or not cap.isOpened():
         print("❌ 카메라 오픈 실패.")
         return
@@ -300,18 +332,9 @@ def main():
         with _tracking_pause_lock:
             paused = tracking_paused
         if paused:
-            # MediaPipe/시선 전송 생략 — 영상 재생 등 부하 구간에서 메인 스레드·GPU 여유 확보
             time.sleep(0.02)
             now = time.time()
-            cv2.putText(
-                frame,
-                "TRACKING PAUSED",
-                (20, 80),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.7,
-                (180, 180, 0),
-                2,
-            )
+            cv2.putText(frame, "TRACKING PAUSED", (20, 80), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (180, 180, 0), 2)
             fps = 1.0 / max(now - prev_time, 1e-6)
             prev_time = now
             cv2.putText(frame, f"FPS: {fps:.1f} BLINK: {blink_count}", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
@@ -336,7 +359,6 @@ def main():
             lev, lstd = _compute_lighting(rgb, face_bbox, w, h)
             _latest_env["lighting_level"], _latest_env["lighting_std"] = lev, lstd
 
-            # --- [시각화] 눈 좌표에 초록색 점 찍기 ---
             for idx in (LEFT_EYE_PTS + RIGHT_EYE_PTS):
                 p = lm[idx]
                 cv2.circle(frame, (int(p.x * w), int(p.y * h)), 2, (0, 255, 0), -1)
@@ -346,13 +368,11 @@ def main():
             ratio = (r1 + r2) / 2.0
             status = f"EAR: {ratio:.3f}"
 
-            # Pupil & Gaze 로직
             pupil_xy = get_pupil_position(lm)
             if pupil_xy:
                 px, py = normalize_to_face_relative(pupil_xy[0], pupil_xy[1], face_bbox)
 
                 if gaze_calibrator.is_collecting:
-                    # 캘리브레이션 수집 중
                     res_c = gaze_calibrator.add_gaze_sample(px, py)
                     if res_c == "next":
                         ni = gaze_calibrator.current_index
@@ -361,7 +381,6 @@ def main():
                         gaze_smoother.reset()
                         if CALIBRATION_CSV_PATH: gaze_calibrator.save_calibration_csv(CALIBRATION_CSV_PATH)
                         _broadcast_json({"type": "calibration_complete"})
-                    # 캘리브레이션 중에도 시선 좌표 전송 (프론트에서 점 이동 확인용)
                     ox, oy = gaze_smoother.update(max(0, min(1, px)), max(0, min(1, py)))
                     _broadcast_json({
                         "type": "gaze",
@@ -373,10 +392,9 @@ def main():
                     })
 
                 elif gaze_calibrator.has_valid_model():
-                    # ✅ 5점 캘리브레이션 완료 → 1차 예측
                     s_xy = apply_gaze_mapping(gaze_calibrator, px, py)
                     if s_xy:
-                        if global_model.loaded:
+                        if global_model and global_model.loaded:
                             # ✅ 글로벌 모델로 2차 보정
                             refined = global_model.predict(
                                 s_xy[0], s_xy[1],
@@ -386,9 +404,10 @@ def main():
                                 lighting_level=_latest_env["lighting_level"],
                                 lighting_std=_latest_env["lighting_std"]
                             )
-                            ox, oy = gaze_smoother.update(refined[0], refined[1])
+                            # ✅ Affine 파인튜닝 보정
+                            final_x, final_y = affine_tuner.apply(refined[0], refined[1])
+                            ox, oy = gaze_smoother.update(final_x, final_y)
                         else:
-                            # 글로벌 모델 없으면 1차 결과 그대로 사용
                             ox, oy = gaze_smoother.update(s_xy[0], s_xy[1])
                     else:
                         ox, oy = gaze_smoother.update(max(0, min(1, px)), max(0, min(1, py)))
@@ -402,7 +421,6 @@ def main():
                     })
 
                 else:
-                    # 캘리브레이션 없을 때 fallback: 얼굴 기준 좌표 전송
                     ox, oy = gaze_smoother.update(max(0, min(1, px)), max(0, min(1, py)))
                     _broadcast_json({
                         "type": "gaze",
@@ -419,7 +437,6 @@ def main():
                 _broadcast_json({"type": "blink"})
 
         cv2.putText(frame, f"FPS: {fps:.1f} BLINK: {blink_count}", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
-        # 웹캠 프레임 WebSocket으로 프론트에 전송 (얼굴 미리보기용)
         if WS_CLIENTS and (now - last_frame_send_time) >= (1.0 / WEBCAM_STREAM_FPS):
             try:
                 small = cv2.resize(frame, WEBCAM_STREAM_SIZE)

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import KoreanKeyboard from "@/game/diary_y/src/components/KoreanKeyboard"
 import EnglishKeyboard from "@/game/diary_y/src/components/EnglishKeyboard"
+import { useGazeCursor } from "@/contexts/gaze-cursor-context"
 
 type ActiveTarget = HTMLInputElement | HTMLTextAreaElement
 
@@ -40,6 +41,7 @@ function setNativeInputValue(el: ActiveTarget, value: string) {
 }
 
 export function VirtualKeyboardOverlay() {
+  const { sendToGazeServer, normalizedGaze } = useGazeCursor() // ✅ 추가
   const [open, setOpen] = useState(false)
   const [language, setLanguage] = useState<"ko" | "en">("ko")
   const openRef = useRef(false)
@@ -47,12 +49,10 @@ export function VirtualKeyboardOverlay() {
   const [, rerenderForActiveField] = useState(0)
   const activeRef = useRef<ActiveTarget | null>(null)
 
-  /** open 상태는 useEffect 이후에만 openRef에 반영되면, setOpen(true) 직후 한 틱 동안 focusin이 오면 !openRef로 오인해 DOM 전체로 typedText를 덮어써 글자가 두 배로 쌓임 → setOpen과 동기에 갱신 */
   useEffect(() => {
     openRef.current = open
   }, [open])
 
-  /** 확정 문자 + 조합 중 글자 — 모든 활성 텍스트 필드에 실시간 반영 */
   const mirrorFullTextToActiveInput = useCallback((full: string) => {
     const el = activeRef.current
     if (!el) return
@@ -91,6 +91,17 @@ export function VirtualKeyboardOverlay() {
       })
     }
   }, [])
+
+  // ✅ handleSendSample: closeKeyboard 밖, 독립된 함수로 선언
+  const handleSendSample = useCallback((targetX: number, targetY: number, gazeX: number, gazeY: number) => {
+    sendToGazeServer({
+      type: "profile_gaze_sample",
+      target_x: targetX,
+      target_y: targetY,
+      gaze_x: gazeX,
+      gaze_y: gazeY,
+    })
+  }, [sendToGazeServer])
 
   useEffect(() => {
     const onOpen = (ev: Event) => {
@@ -167,6 +178,8 @@ export function VirtualKeyboardOverlay() {
             onDisplayTextChange={mirrorFullTextToActiveInput}
             onClose={closeKeyboard}
             onSwitchLanguage={() => setLanguage("en")}
+            gaze={normalizedGaze}            // ✅ 추가
+            onSendSample={handleSendSample}  // ✅ 추가
           />
         ) : (
           <EnglishKeyboard

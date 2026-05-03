@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ChevronRight, Send, Keyboard } from 'lucide-react';
 import StarBackground from './components/StarBackground';
 import KoreanKeyboard from './components/KoreanKeyboard';
 import DwellPieProgress from './components/DwellPieProgress';
 import { AppScreen, DiaryData, Emotion } from './types';
+import { useGazeCursor } from '../../../contexts/gaze-cursor-context'; // ✅ 추가
 
 const EMOTION_COLORS: Record<Emotion, string> = {
   '행복': '#facc15',
@@ -21,6 +22,7 @@ const SparkleStar = ({ color, size = 24, className = "" }: { color: string; size
 );
 
 export default function App() {
+  const { normalizedGaze, sendToGazeServer } = useGazeCursor() // ✅ 추가
   const [screen, setScreen] = useState<AppScreen>('start');
   const [diaryData, setDiaryData] = useState<DiaryData>({
     food: '',
@@ -68,6 +70,16 @@ export default function App() {
     }
     window.dispatchEvent(new CustomEvent('game-next'));
   };
+  const handleSendSample = useCallback((targetX: number, targetY: number, gazeX: number, gazeY: number) => {
+    if (screen === 'orbit') return  // ✅ orbit 화면에서는 전송 안 함
+    sendToGazeServer({
+      type: "game_calibration_sample",
+      pred_x: gazeX,
+      pred_y: gazeY,
+      target_x: targetX,
+      target_y: targetY,
+    })
+  }, [sendToGazeServer, screen])
 
   return (
     <div
@@ -377,6 +389,7 @@ export default function App() {
                   marginTop: -6,
                   marginLeft: -6,
                 }}
+                key="orbit-rotation"
                 animate={{
                   rotate: 360,
                   opacity: [1, 1, 0],

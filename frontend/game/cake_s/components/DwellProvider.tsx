@@ -1,5 +1,6 @@
 'use client';
 import React, { createContext, useContext, useState, useRef, useEffect } from 'react';
+import { useGazeCursor } from '../../../contexts/gaze-cursor-context'; // ✅ 추가
 
 interface DwellContextType {
   progress: number;
@@ -21,7 +22,10 @@ export const DwellProvider = ({ children }: { children: React.ReactNode }) => {
   const [progress, setProgress] = useState(0);
   const [cursorPos, setCursorPos] = useState({ x: -100, y: -100 });
   const [showParticles, setShowParticles] = useState(false);
-  
+  const { normalizedGaze, sendToGazeServer } = useGazeCursor(); // ✅ 추가
+  const gazeRef = useRef(normalizedGaze); // ✅ 추가
+  gazeRef.current = normalizedGaze; // ✅ 추가
+
   const dwellState = useRef({
     isDwelling: false,
     startTime: 0,
@@ -39,7 +43,7 @@ export const DwellProvider = ({ children }: { children: React.ReactNode }) => {
         const dy = e.clientY - dwellState.current.startPos.y;
         const dist = Math.sqrt(dx * dx + dy * dy);
         
-        if (dist > 50) { // 50px radius for eye tracking jitter
+        if (dist > 50) {
           dwellState.current.startPos = { x: e.clientX, y: e.clientY };
           dwellState.current.startTime = performance.now();
           setProgress(0);
@@ -62,14 +66,26 @@ export const DwellProvider = ({ children }: { children: React.ReactNode }) => {
       if (!dwellState.current.isDwelling) return;
       
       const elapsed = time - dwellState.current.startTime;
-      const currentProgress = Math.min(elapsed / 2000, 1); // 2 seconds
+      const currentProgress = Math.min(elapsed / 2000, 1);
       setProgress(currentProgress);
       
       if (currentProgress >= 1) {
         dwellState.current.isDwelling = false;
         setProgress(0);
         
-        // Trigger particles
+        // ✅ 캘리브레이션 샘플 전송
+        const currentGaze = gazeRef.current;
+        const dwellPos = dwellState.current.startPos;
+        if (currentGaze) {
+          sendToGazeServer({
+            type: "game_calibration_sample",
+            pred_x: currentGaze.x,
+            pred_y: currentGaze.y,
+            target_x: dwellPos.x / window.innerWidth,
+            target_y: dwellPos.y / window.innerHeight,
+          });
+        }
+
         setShowParticles(true);
         setTimeout(() => setShowParticles(false), 500);
 
@@ -106,10 +122,8 @@ const CursorOverlay = ({ progress, cursorPos, showParticles }: { progress: numbe
         width: '80px', height: '80px'
       }}
     >
-      {/* Base ring */}
       <div className="absolute w-full h-full rounded-full border-4 border-white/30 shadow-sm" />
       
-      {/* Progress ring */}
       <svg className="absolute w-full h-full -rotate-90 drop-shadow-md" viewBox="0 0 100 100">
         <circle 
           cx="50" cy="50" r="46" 
@@ -123,10 +137,8 @@ const CursorOverlay = ({ progress, cursorPos, showParticles }: { progress: numbe
         />
       </svg>
       
-      {/* Center dot */}
       <div className="w-3 h-3 bg-white rounded-full shadow-lg" />
 
-      {/* Particles */}
       {showParticles && (
         <div className="absolute inset-0 flex items-center justify-center">
           {[...Array(8)].map((_, i) => (

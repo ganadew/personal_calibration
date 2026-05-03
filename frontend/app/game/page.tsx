@@ -170,7 +170,7 @@ function UnskippableVideo({
 function GameFlow() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const { setEyeTrackingPaused } = useGazeCursor()
+  const { setEyeTrackingPaused, sendToGazeServer } = useGazeCursor() // ✅ sendToGazeServer 추가
   const [sequenceIndex, setSequenceIndex] = useState(0)
   const [userActivated, setUserActivated] = useState(false)
   const autoplayAppliedRef = useRef(false)
@@ -225,6 +225,8 @@ function GameFlow() {
       if (!nextGame) return
 
       if (currentStep.name === "diary_y") {
+        // ✅ 마지막 게임 완료 → Affine 파인튜닝 실행 요청
+        sendToGazeServer({ type: "game_calibration_complete" })
         router.push("/home")
         return
       }
@@ -234,7 +236,7 @@ function GameFlow() {
 
     window.addEventListener("message", onMessage)
     return () => window.removeEventListener("message", onMessage)
-  }, [router, sequenceIndex, steps, goNext])
+  }, [router, sequenceIndex, steps, goNext, sendToGazeServer]) // ✅ sendToGazeServer 의존성 추가
 
   const step = steps[sequenceIndex]
 

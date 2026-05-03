@@ -450,3 +450,43 @@ class GlobalGazeModel:
         tx = float(np.dot(scaled, self.weights_x) + self.intercept_x)
         ty = float(np.dot(scaled, self.weights_y) + self.intercept_y)
         return (tx, ty)
+
+class AffineFineTuner:
+    """글로벌 모델 출력을 Affine 변환으로 보정하는 파인튜너"""
+
+    def __init__(self):
+        self.samples_pred = []
+        self.samples_target = []
+        self.matrix = None
+        self.fitted = False
+
+    def add_sample(self, pred_x, pred_y, target_x, target_y):
+        self.samples_pred.append([pred_x, pred_y])
+        self.samples_target.append([target_x, target_y])
+
+    def fit(self):
+        if len(self.samples_pred) < 3:
+            return False
+        src = np.array(self.samples_pred, dtype=np.float64)
+        dst = np.array(self.samples_target, dtype=np.float64)
+        M, _ = cv2.estimateAffine2D(src, dst, method=cv2.LMEDS)
+        if M is not None:
+            self.matrix = M
+            self.fitted = True
+            print("✅ Affine 파인튜닝 완료")
+            return True
+        return False
+
+    def apply(self, pred_x, pred_y):
+        if not self.fitted or self.matrix is None:
+            return (pred_x, pred_y)
+        pts = np.array([[[pred_x, pred_y]]], dtype=np.float64)
+        out = cv2.transform(pts, self.matrix)
+        return (float(out[0, 0, 0]), float(out[0, 0, 1]))
+
+    def reset(self):
+        self.samples_pred = []
+        self.samples_target = []
+        self.matrix = None
+        self.fitted = False
+        print("🔄 Affine 파인튜너 리셋됨")

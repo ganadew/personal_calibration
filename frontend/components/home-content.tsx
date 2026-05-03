@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation"
 import { HOME_TTS_DIRECT_INPUT_ID } from "@/components/virtual-keyboard-overlay"
 import { useProfile } from "@/contexts/profile-context"
 import { useSettings } from "@/contexts/settings-context"
+import { useGazeCursor } from "@/contexts/gaze-cursor-context"
 
 interface TTSCard {
   id: number
@@ -68,6 +69,7 @@ function HomeDirectTtsInput({ committedText }: { committedText: string }) {
 }
 
 export default function HomeContent() {
+  const { sendToGazeServer } = useGazeCursor() // ✅ normalizedGaze 제거 (미사용)
   const router = useRouter()
   const { selectedProfile, nickname } = useProfile()
   const { ttsVoice, setTtsVoice, speakText, darkMode } = useSettings()
@@ -187,6 +189,12 @@ export default function HomeContent() {
     router.push("/")
   }
 
+  // ✅ 재캘리브레이션 핸들러 (두 군데에서 공통 사용)
+  const handleRecalibrate = () => {
+    sendToGazeServer({ type: "recalibrate" })
+    router.push("/game?autoplay=1")
+  }
+
   const TTS_GRID_ORDER = [1, 2, 3, 4, 5, 6] as const
   const displayCardIds =
     editingCard === null
@@ -267,13 +275,11 @@ export default function HomeContent() {
             )}
           </button>
 
-          {/* 프로필 드롭다운 메뉴 — 크게, 회색 배경, 프로필 바로 아래 */}
           {showProfileMenu && (
             <div
               className="absolute right-0 top-full mt-3 z-50 w-80 rounded-2xl bg-gray-100 p-6 shadow-xl"
               style={{ border: "1.5px solid #E5E7EB" }}
             >
-              {/* 상단 프로필 영역 */}
               <div className="mb-4 flex items-center gap-4 border-b border-gray-300 pb-4">
                 {selectedProfile?.src && (
                   <Image
@@ -290,7 +296,6 @@ export default function HomeContent() {
                   <span className="text-lg">🪽</span>
                 </div>
               </div>
-              {/* 메뉴 버튼들 */}
               <div className="flex flex-col gap-1">
                 <button
                   onClick={() => router.push("/settings")}
@@ -302,8 +307,9 @@ export default function HomeContent() {
                   </svg>
                   설정
                 </button>
+                {/* ✅ handleRecalibrate 공통 함수 사용 */}
                 <button
-                  onClick={() => router.push("/game?autoplay=1")}
+                  onClick={handleRecalibrate}
                   className="flex items-center gap-4 rounded-xl px-3 py-4 text-left text-lg text-gray-700 hover:bg-gray-200 transition-colors"
                 >
                   <Image src="/images/game-icon.png" alt="캘리브레이션" width={26} height={26} style={{ width: 26, height: 'auto' }} />
@@ -335,13 +341,14 @@ export default function HomeContent() {
               <Image src="/images/home-icon.png" alt="홈" width={20} height={20} style={{ width: 20, height: 'auto' }} />
               홈
             </Link>
-            <Link
-              href="/game?autoplay=1"
+            {/* ✅ Link → button으로 변경, handleRecalibrate 사용 */}
+            <button
+              onClick={handleRecalibrate}
               className="flex items-center gap-3 rounded-lg px-3 py-3 text-base text-gray-600 hover:bg-gray-100 whitespace-nowrap"
             >
               <Image src="/images/game-icon.png" alt="캘리브레이션" width={20} height={26} style={{ width: 20, height: 'auto' }} />
               캘리브레이션 다시하기
-            </Link>
+            </button>
             <Link
               href="/settings"
               className="flex items-center gap-3 rounded-lg px-3 py-3 text-base text-gray-600 hover:bg-gray-100 whitespace-nowrap"

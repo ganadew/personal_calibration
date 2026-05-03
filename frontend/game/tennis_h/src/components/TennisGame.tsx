@@ -7,7 +7,7 @@ import boyGlbUrl from '../assets/tennis_boy.glb'
 
 const TennisGame: React.FC = () => {
   const mountRef = useRef<HTMLDivElement>(null)
-  const { normalizedGaze } = useGazeCursor()
+  const { normalizedGaze, sendToGazeServer} = useGazeCursor()
   const gazeRef = useRef(normalizedGaze)
   gazeRef.current = normalizedGaze
 
@@ -43,6 +43,17 @@ const TennisGame: React.FC = () => {
         progressIntervalRef.current = null
         setProgress(100)
 
+        const tp = targetPosRef.current
+        const currentGaze = gazeRef.current
+        if (currentGaze) {
+            sendToGazeServer({
+                type: "game_calibration_sample",
+                pred_x: currentGaze.x,
+                pred_y: currentGaze.y,
+                target_x: tp.x / window.innerWidth,   // 픽셀 → 0~1 정규화
+                target_y: tp.y / window.innerHeight,
+            })
+          }
         const g = gameRef.current
         g.start.copy(g.end)
         g.end.set((Math.random() - 0.5) * 6, 3, -20)
@@ -50,7 +61,8 @@ const TennisGame: React.FC = () => {
         g.state = 'TO_OPPONENT'
         setTargetVisible(false)
         setProgress(0)
-      } else {
+      } 
+      else {
         setProgress(progressValueRef.current)
       }
     }, 50)
